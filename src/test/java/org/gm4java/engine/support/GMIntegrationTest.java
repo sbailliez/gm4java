@@ -88,7 +88,8 @@ class GMIntegrationTest {
             assertThat(identity.lines().toList()).containsExactly("300", "500", "PNG");
 
             GMCommand.convert()
-                    .input(input)
+                    .sizeHint(100, 100)
+                    .inputFirstFrame(input)
                     .resize(100, 100)
                     .output(output)
                     .execute(service);

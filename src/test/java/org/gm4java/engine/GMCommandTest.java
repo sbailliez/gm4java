@@ -82,7 +82,26 @@ class GMCommandTest {
     void validation_rejectsNonPositiveDimensionsAndThreads() {
         assertThatThrownBy(() -> GMCommand.convert().resize(0, 10)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> GMCommand.convert().resize(10, -1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().sizeHint(0, 10)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().sizeHint(10, -1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().inputFrame(Path.of("a.gif"), -1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().inputFrame(new File("a.gif"), -1))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> GMCommand.convert().limitThreads(0)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void sizeHintAndFrameSelection_appendExpectedArgs() {
+        Path path = Path.of("anim.gif");
+        File file = new File("doc.tiff");
+        assertThat(GMCommand.convert()
+                .sizeHint(200, 200)
+                .inputFirstFrame(path)
+                .inputFrame(file, 2)
+                .inputFirstFrame(file)
+                .toCommandList())
+                .containsExactly("convert", "-size", "200x200", "anim.gif[0]", "doc.tiff[2]", "doc.tiff[0]");
     }
 
     @Test

@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
@@ -89,7 +90,7 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
         this.failSentinel = Objects.requireNonNull(failSentinel, "failSentinel");
         OutputStream outputStream = process.getOutputStream();
         InputStream inputStream = process.getInputStream();
-        this.writer = new OutputStreamWriter(outputStream, StandardCharsets.UTF_8);
+        this.writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8));
         this.reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
         CleanupState state = new CleanupState(process, outputStream, inputStream, writer, reader);
         this.cleanable = CLEANER.register(this, state);

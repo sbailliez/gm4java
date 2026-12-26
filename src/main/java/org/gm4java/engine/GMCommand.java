@@ -172,6 +172,81 @@ public final class GMCommand {
     }
 
     /**
+     * Appends the first frame ({@code [0]}) of an input image path, avoiding decoding extra frames in multi-frame
+     * formats such as GIF, animated WebP, TIFF, or PDF.
+     *
+     * @param path
+     *            input image path
+     * @return this builder
+     */
+    public GMCommand inputFirstFrame(Path path) {
+        return inputFrame(path, 0);
+    }
+
+    /**
+     * Appends the first frame ({@code [0]}) of an input image file, avoiding decoding extra frames in multi-frame
+     * formats such as GIF, animated WebP, TIFF, or PDF.
+     *
+     * @param file
+     *            input image file
+     * @return this builder
+     */
+    public GMCommand inputFirstFrame(File file) {
+        return inputFrame(file, 0);
+    }
+
+    /**
+     * Appends a specific frame ({@code [frameIndex]}) of an input image path.
+     *
+     * @param path
+     *            input image path
+     * @param frameIndex
+     *            zero-based frame index
+     * @return this builder
+     */
+    public GMCommand inputFrame(Path path, int frameIndex) {
+        Objects.requireNonNull(path, "path");
+        if (frameIndex < 0) {
+            throw new IllegalArgumentException("frameIndex must not be negative");
+        }
+        return arg(path + "[" + frameIndex + "]");
+    }
+
+    /**
+     * Appends a specific frame ({@code [frameIndex]}) of an input image file.
+     *
+     * @param file
+     *            input image file
+     * @param frameIndex
+     *            zero-based frame index
+     * @return this builder
+     */
+    public GMCommand inputFrame(File file, int frameIndex) {
+        Objects.requireNonNull(file, "file");
+        if (frameIndex < 0) {
+            throw new IllegalArgumentException("frameIndex must not be negative");
+        }
+        return arg(file.getPath() + "[" + frameIndex + "]");
+    }
+
+    /**
+     * Appends {@code -size <width>x<height>}. Place before {@link #input(Path)} / {@link #input(File)} to enable
+     * JPEG shrink-on-load during decode.
+     *
+     * @param width
+     *            size hint width in pixels (must be positive)
+     * @param height
+     *            size hint height in pixels (must be positive)
+     * @return this builder
+     */
+    public GMCommand sizeHint(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("width and height must be positive");
+        }
+        return option("-size", width + "x" + height);
+    }
+
+    /**
      * Appends an output image path.
      *
      * @param path
