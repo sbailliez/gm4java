@@ -201,4 +201,26 @@ class BulkheadPoolAndRssTest {
         verify(w1).closeGracefully();
         verify(w2).closeGracefully();
     }
+
+    @Test
+    void pool_isHealthyDoesNotLeakActiveCount_andHugeBorrowTimeoutDoesNotOverflow() {
+        BatchWorker worker = mock(BatchWorker.class);
+        when(worker.isHealthy()).thenReturn(true);
+        when(worker.isAlive()).thenReturn(true);
+        when(worker.ping(any())).thenReturn(true);
+        when(worker.execute(any(), any())).thenReturn(new GMResult.Ok<>("ok"));
+
+        GMClientConfig cfg = GMClientConfig.builder()
+                .borrowTimeout(Duration.ofDays(200_000))
+                .asyncReplacement(false)
+                .build();
+        try (BulkheadPool pool = new BulkheadPool(() -> worker, cfg, 1, pid -> OptionalLong.empty(), System::nanoTime)) {
+            assertThat(pool.isHealthy(Duration.ofSeconds(1))).isTrue();
+            assertThat(pool.isHealthy(Duration.ofSeconds(1))).isTrue();
+            assertThat(pool.activeCount()).isZero();
+            assertThat(pool.idleCount()).isEqualTo(1);
+            assertThat(pool.execute(List.of("ping"), Duration.ofSeconds(1)).isOk()).isTrue();
+            assertThat(pool.activeCount()).isZero();
+        }
+    }
 }

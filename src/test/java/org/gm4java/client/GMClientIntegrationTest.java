@@ -229,6 +229,39 @@ class GMClientIntegrationTest {
                     List.of("identify", "-format", "L1\nL2\nL3", "xc:white"), Duration.ofSeconds(5)).orElseThrow()
                     .lines().toList())
                     .containsExactly("L1", "L2", "L3");
+            // Multi-frame animated GIF reports true frame count on BOTH Path and byte[]
+            Path animGif = tempDir.resolve("anim.gif");
+            noSniff.executeSlow(
+                    List.of("convert", "-size", "20x10", "xc:red", "-size", "20x10", "xc:blue", animGif.toString()),
+                    Duration.ofSeconds(5)).orElseThrow();
+            ImageMetadata animPathMeta = noSniff.identify(animGif).orElseThrow();
+            assertThat(animPathMeta.format()).isEqualTo(ImageFormat.GIF);
+            assertThat(animPathMeta.frames()).isEqualTo(2);
+            assertThat(animPathMeta.isAnimated()).isTrue();
+            ImageMetadata animByteMeta = noSniff.identify(Files.readAllBytes(animGif)).orElseThrow();
+            assertThat(animByteMeta.frames()).isEqualTo(2);
+            assertThat(animByteMeta.isAnimated()).isTrue();
+
+            // Streaming executor does not hang joining stdin pumper on blocking InputStream timeout
+            java.io.InputStream blockingInput = new java.io.InputStream() {
+                @Override
+                public int read() throws IOException {
+                    try {
+                        Thread.sleep(10_000);
+                        return -1;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("interrupted", e);
+                    }
+                }
+            };
+            long startNanos = System.nanoTime();
+            GMResult<byte[]> blockedRes = new StreamingExecutor(noSniff.executablePath(), config.environment(), 1024L)
+                    .executeToBytes(List.of("identify", "-"), blockingInput, Duration.ofMillis(80));
+            assertThat(blockedRes).isInstanceOf(GMResult.TimedOut.class);
+            assertThat(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos))
+                    .isLessThan(2000L);
+
             assertThat(noSniff.executeFast(
                     List.of("identify", "-format", "a\"b", "xc:white"), Duration.ofSeconds(5)).orElseThrow())
                     .isEqualTo("a\"b");

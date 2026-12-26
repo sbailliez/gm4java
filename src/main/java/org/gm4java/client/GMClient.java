@@ -167,7 +167,7 @@ public final class GMClient implements AutoCloseable {
                 return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed, null);
             }
         }
-        String inputArg = GMRecipe.formatInputArg(sniffed, path.toString(), true);
+        String inputArg = GMRecipe.formatInputArg(sniffed, path.toString(), false);
         List<String> cmd = List.of("identify", "-ping", "-format", ImageMetadata.IDENTIFY_FORMAT, inputArg);
         return parseMetadata(fastLane.execute(cmd, config.fastLaneTimeout()));
     }

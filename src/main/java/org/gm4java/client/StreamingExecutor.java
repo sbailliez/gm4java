@@ -18,6 +18,7 @@ package org.gm4java.client;
 import org.jspecify.annotations.Nullable;
 
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -29,6 +30,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 /**
  * Zero-temp-file streaming executor using one-shot {@code gm ... -} pipes with virtual-thread stdin/stderr pumping.
@@ -37,6 +39,7 @@ final class StreamingExecutor {
 
     private static final int COPY_BUFFER_SIZE = 8192;
     private static final int MAX_STDERR_BYTES = 16_384;
+    private static final Duration HELPER_JOIN_TIMEOUT = Duration.ofSeconds(1);
     private static final int STATE_RUNNING = 0;
     private static final int STATE_COMPLETED = 1;
     private static final int STATE_TIMED_OUT = 2;
@@ -90,7 +93,7 @@ final class StreamingExecutor {
         if (!timeout.isZero() && !timeout.isNegative()) {
             timeoutTask = BatchWorker.scheduleDestroy(timeout, () -> {
                 if (state.compareAndSet(STATE_RUNNING, STATE_TIMED_OUT)) {
-                    Thread.ofVirtual().name("gm4java-stream-destroy").start(process::destroyForcibly);
+                    Thread.ofVirtual().name("gm4java-stream-destroy").start(() -> destroyProcessTree(process));
                 }
             });
         }
@@ -130,7 +133,7 @@ final class StreamingExecutor {
             while ((n = procOut.read(buf)) >= 0) {
                 if (bytesWritten > maxOutputBytes - n) {
                     outputLimitExceeded = true;
-                    process.destroyForcibly();
+                    destroyProcessTree(process);
                     break;
                 }
                 output.write(buf, 0, n);
@@ -143,17 +146,21 @@ final class StreamingExecutor {
         int exitCode;
         try {
             exitCode = process.waitFor();
-            stdinPumper.join();
-            stderrDrainer.join();
+            if (stdinPumper.isAlive()) {
+                stdinPumper.interrupt();
+            }
+            stdinPumper.join(HELPER_JOIN_TIMEOUT);
+            stderrDrainer.join(HELPER_JOIN_TIMEOUT);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            process.destroyForcibly();
+            destroyProcessTree(process);
+            stdinPumper.interrupt();
             return new GMResult.Failed<>("Interrupted waiting for GraphicsMagick streaming process", e);
         } finally {
             if (timeoutTask != null) {
                 timeoutTask.cancel(false);
             }
-            process.destroyForcibly();
+            destroyProcessTree(process);
         }
 
         if (!state.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
@@ -184,6 +191,36 @@ final class StreamingExecutor {
             full[i + 1] = command.get(i);
         }
         return full;
+    }
+
+    private static void destroyProcessTree(Process process) {
+        try {
+            Stream<ProcessHandle> descendants = process.descendants();
+            if (descendants != null) {
+                for (ProcessHandle handle : descendants.toList()) {
+                    try {
+                        if (handle.isAlive()) {
+                            handle.destroyForcibly();
+                        }
+                    } catch (Exception ignored) {
+                        // Best-effort descendant cleanup
+                    }
+                }
+            }
+        } catch (UnsupportedOperationException ignored) {
+            // Not supported on this platform
+        }
+        process.destroyForcibly();
+        quietlyClose(process.getOutputStream());
+        quietlyClose(process.getErrorStream());
+    }
+
+    private static void quietlyClose(Closeable closeable) {
+        try {
+            closeable.close();
+        } catch (IOException ignored) {
+            // Best-effort pipe close
+        }
     }
 
     private static <T> GMResult<T> classifyFailure(String message) {

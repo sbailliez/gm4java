@@ -41,6 +41,7 @@ import java.util.function.LongSupplier;
 final class BulkheadPool implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(BulkheadPool.class);
+    private static final Duration MAX_NANOS_DURATION = Duration.ofNanos(Long.MAX_VALUE);
 
     @FunctionalInterface
     interface WorkerFactory {
@@ -135,6 +136,7 @@ final class BulkheadPool implements AutoCloseable {
             ok = worker.ping(pingTimeout);
             return ok;
         } finally {
+            activeCount.decrementAndGet();
             release(worker, ok ? RetireReason.NONE : RetireReason.ERROR);
         }
     }
@@ -169,10 +171,10 @@ final class BulkheadPool implements AutoCloseable {
         GMResult<String> result;
         try {
             result = worker.execute(command, timeout);
-        } catch (RuntimeException e) {
+        } catch (Throwable t) {
             activeCount.decrementAndGet();
             release(worker, RetireReason.ERROR);
-            throw e;
+            throw t;
         }
         activeCount.decrementAndGet();
         RetireReason reason = classifyAfterExecution(worker, result);
@@ -229,6 +231,7 @@ final class BulkheadPool implements AutoCloseable {
     }
 
     private void release(BatchWorker worker, RetireReason reason) {
+        boolean shouldWarm = false;
         try {
             if (closed.get()) {
                 discardWorker(worker, reason == RetireReason.NONE ? RetireReason.NONE : reason);
@@ -242,11 +245,12 @@ final class BulkheadPool implements AutoCloseable {
                 return;
             }
             discardWorker(worker, reason);
-            if (asyncReplacement && !closed.get() && idle.size() < maxWorkers) {
-                scheduleAsyncWarmup();
-            }
+            shouldWarm = asyncReplacement && !closed.get() && idle.size() < maxWorkers;
         } finally {
             permits.release();
+        }
+        if (shouldWarm) {
+            scheduleAsyncWarmup();
         }
     }
 
@@ -276,29 +280,37 @@ final class BulkheadPool implements AutoCloseable {
 
     private void scheduleAsyncWarmup() {
         Thread.ofVirtual().name("gm4java-client-warm").start(() -> {
-            if (closed.get() || idle.size() >= maxWorkers) {
+            if (closed.get() || !permits.tryAcquire()) {
                 return;
             }
             try {
-                BatchWorker warm = createWorker();
                 if (closed.get() || idle.size() >= maxWorkers) {
+                    return;
+                }
+                BatchWorker warm = createWorker();
+                idle.addLast(warm);
+                if (closed.get() && idle.remove(warm)) {
                     discardWorker(warm, RetireReason.NONE);
-                } else {
-                    idle.addLast(warm);
                 }
             } catch (IOException e) {
                 LOGGER.debug("Background worker warm-up failed: {}", e.getMessage(), e);
+            } finally {
+                permits.release();
             }
         });
     }
 
     private @Nullable BatchWorker borrowOrNull(Duration timeout) {
         try {
-            if (!permits.tryAcquire(Math.max(0L, timeout.toMillis()), TimeUnit.MILLISECONDS)) {
+            if (!permits.tryAcquire(clampPositiveNanos(timeout), TimeUnit.NANOSECONDS)) {
                 return null;
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return null;
+        }
+        if (closed.get()) {
+            permits.release();
             return null;
         }
         try {
@@ -316,7 +328,14 @@ final class BulkheadPool implements AutoCloseable {
             permits.acquire();
             return true;
         }
-        return permits.tryAcquire(Math.max(0L, borrowTimeout.toNanos()), TimeUnit.NANOSECONDS);
+        return permits.tryAcquire(clampPositiveNanos(borrowTimeout), TimeUnit.NANOSECONDS);
+    }
+
+    private static long clampPositiveNanos(Duration duration) {
+        if (duration.isZero() || duration.isNegative()) {
+            return 0L;
+        }
+        return duration.compareTo(MAX_NANOS_DURATION) > 0 ? Long.MAX_VALUE : duration.toNanos();
     }
 
     @Override
