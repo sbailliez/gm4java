@@ -88,6 +88,134 @@ mvn verify
 
 Runs compilation (with Error Prone + NullAway), unit and integration tests, JaCoCo report and coverage gate, source/Javadoc JAR packaging, and Checkstyle. `GMIntegrationTest` runs automatically when `gm` is available on `PATH` and is skipped otherwise.
 
+## Detailed Feature Reference
+
+### `GMCommand` Fluent Builder
+
+`org.gm4java.engine.GMCommand` provides a zero-dependency fluent API for building GraphicsMagick batch commands without requiring `im4java`. Instances are mutable and not thread-safe—create a fresh builder per command.
+
+- **Factory methods**:
+  - `GMCommand.convert()` — `convert` subcommand
+  - `GMCommand.identify()` — `identify` subcommand
+  - `GMCommand.composite()` — `composite` subcommand
+  - `GMCommand.mogrify()` — `mogrify` subcommand
+  - `GMCommand.of(String subcommand)` — any non-blank GraphicsMagick subcommand
+- **General argument & option methods**:
+  - `arg(String)` / `args(String...)` — append raw arguments (null-checked)
+  - `flag(String)` — append a single non-blank flag (for example `"-ping"`)
+  - `option(String, String)` — append an option name (non-blank) and value (may be empty, must be non-null)
+  - `input(Path)` / `input(File)` — append an input image path
+  - `output(Path)` / `output(File)` — append an output image path
+  - `format(String)` — append `-format <format>`
+  - `resize(int width, int height)` — append `-resize <width>x<height>` (both must be positive)
+  - `resize(String geometry)` — append `-resize <geometry>` (for example `"300x300>"`, non-blank)
+  - `quality(double)` — append `-quality <value>` (must be finite and in `[0.0, 100.0]`)
+  - `stripProfiles()` — append `+profile *`
+  - `limitThreads(int)` — append `-limit threads <threads>` (must be positive)
+- **Image-reading performance helpers**:
+  - `sizeHint(int width, int height)` — append `-size <width>x<height>` (both must be positive). Place **before** `input(...)` / `inputFirstFrame(...)` to enable JPEG shrink-on-load during decoding.
+  - `inputFirstFrame(Path)` / `inputFirstFrame(File)` — append `<path>[0]` so multi-frame formats (GIF, animated WebP, TIFF, PDF) decode only the first frame.
+  - `inputFrame(Path, int frameIndex)` / `inputFrame(File, int frameIndex)` — append `<path>[<frameIndex>]` for a zero-based frame index (`>= 0`).
+  - `ping()` — append `-ping` for header-only `identify` calls that avoid decoding full pixel buffers.
+- **Inspection & execution**:
+  - `toCommandList()` — returns an immutable `List<String>` copy of the command and its arguments.
+  - `execute(GMExecutor)` — executes the command against any `GMService` or `GMConnection` and returns GraphicsMagick's output.
+
+### Pool & Service Configuration
+
+`GMConnectionPoolConfig.builder()` creates a fluent builder whose `build()` returns an isolated copy of the configuration. All legacy getters and millisecond-based setters remain available alongside `Duration`-based equivalents.
+
+| Setting (Builder / Setter) | Category | Behavior & Notes |
+| --- | --- | --- |
+| `maxActive(int)` | Sizing | Maximum total borrowed + idle `GMConnection`s managed by the pool; negative means unlimited. |
+| `maxIdle(int)` | Sizing | Maximum idle connections kept in the pool; negative means unlimited. |
+| `minIdle(int)` | Sizing | Minimum idle connections maintained by `preparePool()` and the idle evictor. |
+| `whenExhaustedAction(WhenExhaustedAction)` | Exhaustion | `BLOCK` (default), `FAIL` (throw `NoSuchElementException`), or deprecated `GROW` (maps to `maxTotal = -1`, `blockWhenExhausted = false`). |
+| `maxWait(Duration)` / `setMaxWait(long)` | Exhaustion | `Duration` semantics: negative blocks indefinitely, `Duration.ZERO` fails immediately. Legacy `setMaxWait(long)` treats `<= 0` as blocking indefinitely (preserving Commons Pool 1 behavior). |
+| `lifo(boolean)` | Queuing | Whether idle connections are borrowed in LIFO order. |
+| `testOnGet(boolean)` | Validation | Validates connections (`isHealthy()` and `ping`) before returning from `getConnection()`. |
+| `testOnReturn(boolean)` | Validation | Validates connections when returned to the pool. |
+| `testWhileIdle(boolean)` | Validation | Validates idle connections during evictor runs. |
+| `timeBetweenEvictionRuns(Duration)` | Eviction | Interval between background idle eviction runs (non-positive disables the evictor). |
+| `numTestsPerEvictionRun(int)` | Eviction | Maximum idle connections examined per eviction run. |
+| `minEvictableIdleDuration(Duration)` | Eviction | Minimum idle time before an idle connection is eligible for eviction. |
+| `softMinEvictableIdleDuration(Duration)` | Eviction | Minimum idle time before soft eviction (preserving at least `minIdle` connections). |
+| `gmPath(String)` | Lifecycle | Path to the `gm` executable (default: `"gm"`). Calling `setGMPath(...)` on a live pool also clears idle connections created with the old path. |
+| `evictAfterNumberOfUse(int)` | Lifecycle | Maximum executed commands before recycling a process (`<= 0` disables; default `0`). Evaluated on borrow/return. |
+| `maxConnectionLifetime(Duration)` | Lifecycle | Maximum wall-clock age of a process before recycling (zero/negative disables). |
+| `commandTimeout(Duration)` | Safety | Maximum duration a single command may run before its process is destroyed (zero/negative disables). |
+| `maxOutputChars(int)` | Safety | Maximum stdout characters buffered per command (`0` = unlimited; must be `>= 0`). |
+| `jmxEnabled(boolean)` | Monitoring | Enables or disables Commons Pool 2 JMX registration (default: `false`, unlike Commons Pool 2's own default). |
+
+`SimpleGMService` also supports `setGMPath(String)`, `getGraphicsMagickVersion()`, `setCommandTimeout(Duration)`, `setMaxOutputChars(int)`, `setEnvironment(Map<String, String>)`, and `putEnvironment(String, String)` for one-shot process execution.
+
+### Process Resource Limits & Environment Forwarding
+
+Extra environment variables configured on `GMConnectionPoolConfig` (or `SimpleGMService`) are passed to spawned GraphicsMagick processes:
+
+| Builder / Setter | Environment Variable | Notes |
+| --- | --- | --- |
+| `openMpThreads(int)` | `OMP_NUM_THREADS` | Must be positive. Setting `1` is recommended for pooled services to avoid thread oversubscription across worker processes. |
+| `tempDirectory(Path)` | `MAGICK_TMPDIR` | Directory for GraphicsMagick temporary pixel-cache files. |
+| `memoryLimit(String)` | `MAGICK_MEMORY_LIMIT` | Memory limit specification (for example `"256MiB"`). |
+| `mapLimit(String)` | `MAGICK_MAP_LIMIT` | Memory-map limit specification (for example `"512MiB"`). |
+| `diskLimit(String)` | `MAGICK_DISK_LIMIT` | Disk cache limit specification (for example `"1GiB"`). |
+| `pixelsLimit(String)` | `MAGICK_PIXELS_LIMIT` | Pixel count limit specification (for example `"100MP"`). |
+| `widthLimit(String)` | `MAGICK_WIDTH_LIMIT` | Image width limit specification (for example `"10KP"`). |
+| `heightLimit(String)` | `MAGICK_HEIGHT_LIMIT` | Image height limit specification (for example `"10KP"`). |
+| `environment(String, String)` | Custom | Adds or updates a single environment variable. |
+| `environment(Map<String, String>)` | Custom | On `Builder`, **merges** into existing variables without clearing previously set limits. On `GMConnectionPoolConfig` and `SimpleGMService`, `setEnvironment(Map)` **replaces** the map. |
+
+### Timeouts, Bounded Output & Process Lifecycle
+
+- **Command timeouts (`commandTimeout`)**: Scheduled on a shared daemon `ScheduledThreadPoolExecutor` (`gm4java-command-timeout`). When a command exceeds its deadline, process-tree destruction is offloaded to a virtual thread (`gm4java-destroy`) so it never deadlocks against a blocked reader or stalls the scheduler, and the caller receives a `GMServiceException`.
+- **Bounded stdout buffering (`maxOutputChars`)**: When enabled, stdout is read via an 8 KiB chunked reader with incremental sentinel matching so oversized output cannot cause unbounded heap growth. Exceeding `maxOutputChars` trims buffers, destroys the process, and throws `GMServiceException`.
+- **Connection recycling & leak reclamation**: Processes are recycled when they exceed `evictAfterNumberOfUse` or `maxConnectionLifetime`. Connections borrowed via `PooledGMService.getConnection()` should always be closed with try-with-resources; if a wrapper is leaked and garbage-collected, a `Cleaner` reclaims the underlying pooled connection on a virtual thread (`gm4java-leak-reclaim`) so pool slots and OS processes are not pinned indefinitely.
+- **Version detection**: `GMProcessFactoryImpl` detects the installed GraphicsMagick version once per factory with a 10-second timeout and automatically omits the legacy `-safe-mode on` flag on GraphicsMagick `1.3.22` and later.
+
+### Batch Protocol Hardening
+
+- **Random per-process sentinels**: Each spawned `gm batch` process is configured with unique `-pass __GM4JAVA_OK_<32hex>__` and `-fail __GM4JAVA_NG_<32hex>__` tokens, preventing image metadata or stdout containing literal `OK` or `NG` from desynchronizing pooled connections.
+- **Pre-flight command validation**: Before writing to GraphicsMagick's stdin pipe (so invalid commands never poison or desync a pooled connection), `BasicGMConnection` validates and rejects with `IllegalArgumentException`:
+  - blank commands or empty command lists
+  - `#` comment lines and `set` built-in commands (which can alter batch protocol state)
+  - NUL (`\0`) characters in commands or arguments
+  - raw `\n` / `\r` line breaks in the raw command string
+  - unbalanced double quotes in the raw command string
+  - serialized lines exceeding GraphicsMagick's **4096-byte UTF-8** batch command-line buffer (including line terminator)
+- **Exception semantics**:
+  - `IOException` — GraphicsMagick IO errors, matching both legacy (`].`) and modern GraphicsMagick (`1.3.49+`) error formats such as `Unable to open file (`, `Unable to access `, `Unable to read `, and `Unable to write `.
+  - `GMException` — non-IO errors reported by GraphicsMagick via the fail sentinel.
+  - `GMServiceException` — communication failures, unexpected EOF, command timeouts, exceeded `maxOutputChars`, or closed connections.
+
+### Operability, Health Checks & Metrics
+
+- **`preparePool()`** (`PooledGMService`): Eagerly verifies and caches the installed GraphicsMagick version and pre-populates the pool up to `minIdle`.
+- **`isHealthy()`** (`GMService` / `PooledGMService`): Checks connectivity via `ping`. In `PooledGMService`, this lightweight `ping` does **not** increment `evictAfterNumberOfUse`.
+- **`getGraphicsMagickVersion()`** (`PooledGMService` / `SimpleGMService`): Returns the detected version string (for example `"1.3.49"`).
+- **Direct counters** (`PooledGMService`): `getNumActive()`, `getNumIdle()`, and `getNumWaiters()`.
+- **`getPoolStats()`** (`PooledGMService`): Returns an immutable `PoolStats` record with:
+  - `numActive` (`int`) — connections currently borrowed
+  - `numIdle` (`int`) — connections currently idle
+  - `numWaiters` (`int`) — estimated threads waiting to borrow
+  - `createdCount` (`long`) — total connections created
+  - `borrowedCount` (`long`) — total connections borrowed
+  - `returnedCount` (`long`) — total connections returned
+  - `destroyedCount` (`long`) — total connections destroyed
+  - `meanBorrowWaitDuration` (`Duration`) — mean borrow wait time
+
+### Null Safety & Upgrading from 1.x
+
+All three public packages (`org.gm4java.engine`, `org.gm4java.engine.support`, and `org.gm4java.im4java`) are annotated with JSpecify `@NullMarked` and checked at compile time with Error Prone and NullAway.
+
+When upgrading from `1.x` to `2.0.0-SNAPSHOT`:
+
+1. Upgrade runtime and build toolchain to **Java 25+**.
+2. Replace any transitive expectations of EOL `commons-pool:1.6` with **Apache Commons Pool 2** (`org.apache.commons:commons-pool2:2.13.1`).
+3. Prefer try-with-resources: both `GMService` and `GMConnection` extend `AutoCloseable`.
+4. Note that JMX is **disabled by default** (`jmxEnabled(true)` to opt in), and `WhenExhaustedAction.GROW` is deprecated.
+5. `org.im4java:im4java` is now `<scope>provided</scope>`—add it explicitly only if you use `org.gm4java.im4java.*`, or migrate to `GMCommand`.
+
 ## Credits & License
 
 Originally created by Kenneth Xu as [sharneng/gm4java](https://github.com/sharneng/gm4java).
