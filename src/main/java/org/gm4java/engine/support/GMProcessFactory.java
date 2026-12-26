@@ -16,6 +16,7 @@
 package org.gm4java.engine.support;
 
 import java.io.IOException;
+import java.util.Map;
 
 /**
  * Internally used factory and builder interface to create and return the GraphicsMagick process running in interactive
@@ -40,6 +41,19 @@ interface GMProcessFactory {
          * @return a configured {@link GMProcessFactory}
          */
         GMProcessFactory buildFactory(String gmPath);
+
+        /**
+         * Builds a {@link GMProcessFactory} for the given GraphicsMagick executable path and environment variables.
+         *
+         * @param gmPath
+         *            the path to the GraphicsMagick executable
+         * @param environment
+         *            environment variables to apply to spawned GraphicsMagick processes
+         * @return a configured {@link GMProcessFactory}
+         */
+        default GMProcessFactory buildFactory(String gmPath, Map<String, String> environment) {
+            return buildFactory(gmPath);
+        }
     }
 
     GMVersion getVersion();

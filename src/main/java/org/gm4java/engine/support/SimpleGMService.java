@@ -23,7 +23,9 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -40,7 +42,9 @@ public class SimpleGMService implements GMService {
 
     private final GMProcessFactory.Builder builder;
     private volatile GMProcessFactory factory;
+    private volatile Map<String, String> environment = Map.of();
     private volatile Duration commandTimeout = Duration.ZERO;
+    private volatile int maxOutputChars;
 
     /**
      * Create a new instance of SimpleGMService.
@@ -51,7 +55,7 @@ public class SimpleGMService implements GMService {
 
     SimpleGMService(GMProcessFactory.Builder builder) {
         this.builder = Objects.requireNonNull(builder, "builder");
-        this.factory = builder.buildFactory(DEFAULT_GM_PATH);
+        this.factory = builder.buildFactory(DEFAULT_GM_PATH, environment);
     }
 
     /**
@@ -72,7 +76,63 @@ public class SimpleGMService implements GMService {
      */
     public void setGMPath(String gmPath) {
         Objects.requireNonNull(gmPath, "gmPath");
-        this.factory = builder.buildFactory(gmPath);
+        this.factory = builder.buildFactory(gmPath, environment);
+    }
+
+    /**
+     * Returns the detected version string of the configured GraphicsMagick executable (for example {@code "1.3.49"}).
+     *
+     * @return the detected GraphicsMagick version
+     * @throws GMServiceException
+     *             if detecting the GraphicsMagick version fails
+     */
+    public String getGraphicsMagickVersion() throws GMServiceException {
+        try {
+            return factory.getVersion().toString();
+        } catch (RuntimeException e) {
+            if (e.getCause() instanceof IOException io) {
+                throw new GMServiceException(io.getMessage(), io);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Returns an immutable copy of the extra environment variables passed to GraphicsMagick processes.
+     *
+     * @return extra environment variables
+     */
+    public Map<String, String> getEnvironment() {
+        return environment;
+    }
+
+    /**
+     * Replaces the extra environment variables passed to GraphicsMagick processes.
+     *
+     * @param environment
+     *            environment variables to set
+     */
+    public void setEnvironment(Map<String, String> environment) {
+        Objects.requireNonNull(environment, "environment");
+        this.environment = Map.copyOf(environment);
+        this.factory = builder.buildFactory(factory.getGMPath(), this.environment);
+    }
+
+    /**
+     * Adds or updates a single environment variable passed to GraphicsMagick processes.
+     *
+     * @param name
+     *            environment variable name
+     * @param value
+     *            environment variable value
+     */
+    public void putEnvironment(String name, String value) {
+        Objects.requireNonNull(name, "name");
+        Objects.requireNonNull(value, "value");
+        Map<String, String> updated = new LinkedHashMap<>(this.environment);
+        updated.put(name, value);
+        this.environment = Map.copyOf(updated);
+        this.factory = builder.buildFactory(factory.getGMPath(), this.environment);
     }
 
     /**
@@ -94,6 +154,30 @@ public class SimpleGMService implements GMService {
      */
     public void setCommandTimeout(Duration commandTimeout) {
         this.commandTimeout = Objects.requireNonNull(commandTimeout, "commandTimeout");
+    }
+
+    /**
+     * Gets the maximum number of output characters buffered from a single GraphicsMagick command.
+     * Zero means unlimited.
+     *
+     * @return maximum buffered output characters, or {@code 0} if unlimited
+     */
+    public int getMaxOutputChars() {
+        return maxOutputChars;
+    }
+
+    /**
+     * Sets the maximum number of output characters buffered from a single GraphicsMagick command.
+     * Zero disables the limit.
+     *
+     * @param maxOutputChars
+     *            maximum buffered output characters (must not be negative)
+     */
+    public void setMaxOutputChars(int maxOutputChars) {
+        if (maxOutputChars < 0) {
+            throw new IllegalArgumentException("maxOutputChars must not be negative");
+        }
+        this.maxOutputChars = maxOutputChars;
     }
 
     /**
@@ -125,7 +209,7 @@ public class SimpleGMService implements GMService {
     @Override
     public GMConnection getConnection() throws GMServiceException {
         try {
-            return new BasicGMConnection(factory.getProcess(), commandTimeout);
+            return new BasicGMConnection(factory.getProcess(), commandTimeout, maxOutputChars);
         } catch (IOException e) {
             throw new GMServiceException(e.getMessage(), e);
         }

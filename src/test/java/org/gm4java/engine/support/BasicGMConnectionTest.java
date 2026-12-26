@@ -15,6 +15,7 @@
  */
 package org.gm4java.engine.support;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
@@ -50,6 +51,35 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
         assertThatThrownBy(() -> new BasicGMConnection(null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("process");
+    }
+
+    @Test
+    void constructor_chokes_onNegativeMaxOutputChars() {
+        assertThatThrownBy(() -> new BasicGMConnection(process, Duration.ZERO, -1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("maxOutputChars");
+    }
+
+    @Test
+    void execute_usesCustomSentinels_soOutputContainingOkAndNgIsPreserved() throws Exception {
+        when(process.getPassSentinel()).thenReturn("__PASS_TOKEN__");
+        when(process.getFailSentinel()).thenReturn("__FAIL_TOKEN__");
+        when(reader.readLine()).thenReturn("OK", "NG", "still running", "__PASS_TOKEN__");
+
+        String result = sut.execute("identify", "-format", "%c", "img.miff");
+
+        assertThat(result).isEqualTo("OK" + EOL + "NG" + EOL + "still running");
+    }
+
+    @Test
+    void execute_enforcesMaxOutputChars_andClosesConnection() throws Exception {
+        BasicGMConnection bounded = new BasicGMConnection(process, Duration.ZERO, 10);
+        when(reader.readLine()).thenReturn("123456", "789012", "OK");
+
+        assertThatThrownBy(() -> bounded.execute("identify"))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("maximum allowed size");
+        verify(process).destroy();
     }
 
     @Test

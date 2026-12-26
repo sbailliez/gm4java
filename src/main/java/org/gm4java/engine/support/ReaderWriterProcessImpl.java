@@ -28,6 +28,7 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.lang.ref.Cleaner;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -39,7 +40,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 class ReaderWriterProcessImpl implements ReaderWriterProcess {
     /** Default factory creating {@link ReaderWriterProcessImpl} instances. */
-    public static final Factory FACTORY = ReaderWriterProcessImpl::new;
+    public static final Factory FACTORY = new Factory() {
+        @Override
+        public ReaderWriterProcess getProcess(String... command) throws IOException {
+            return new ReaderWriterProcessImpl(command);
+        }
+
+        @Override
+        public ReaderWriterProcess getProcess(
+                Map<String, String> environment,
+                String passSentinel,
+                String failSentinel,
+                String... command) throws IOException {
+            return new ReaderWriterProcessImpl(environment, passSentinel, failSentinel, command);
+        }
+    };
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ReaderWriterProcessImpl.class);
     private static final Cleaner CLEANER = Cleaner.create();
@@ -48,14 +63,30 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
     private final Process process;
     private final BufferedReader reader;
     private final Writer writer;
+    private final String passSentinel;
+    private final String failSentinel;
     private final Cleaner.Cleanable cleanable;
 
     ReaderWriterProcessImpl(String... command) throws IOException {
-        this(startProcess(command));
+        this(Map.of(), Constants.GM_PASS, Constants.GM_FAIL, command);
+    }
+
+    ReaderWriterProcessImpl(
+            Map<String, String> environment,
+            String passSentinel,
+            String failSentinel,
+            String... command) throws IOException {
+        this(startProcess(environment, command), passSentinel, failSentinel);
     }
 
     ReaderWriterProcessImpl(Process process) {
+        this(process, Constants.GM_PASS, Constants.GM_FAIL);
+    }
+
+    ReaderWriterProcessImpl(Process process, String passSentinel, String failSentinel) {
         this.process = Objects.requireNonNull(process, "process");
+        this.passSentinel = Objects.requireNonNull(passSentinel, "passSentinel");
+        this.failSentinel = Objects.requireNonNull(failSentinel, "failSentinel");
         OutputStream outputStream = process.getOutputStream();
         InputStream inputStream = process.getInputStream();
         this.writer = new OutputStreamWriter(outputStream, StandardCharsets.UTF_8);
@@ -64,12 +95,17 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
         this.cleanable = CLEANER.register(this, state);
     }
 
-    private static Process startProcess(String... command) throws IOException {
+    private static Process startProcess(Map<String, String> environment, String... command) throws IOException {
+        Objects.requireNonNull(environment, "environment");
         Objects.requireNonNull(command, "command");
         if (command.length == 0) {
             throw new IllegalArgumentException("command must not be empty");
         }
-        return new ProcessBuilder(command).redirectErrorStream(true).start();
+        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
+        if (!environment.isEmpty()) {
+            builder.environment().putAll(environment);
+        }
+        return builder.start();
     }
 
     @Override
@@ -80,6 +116,16 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
     @Override
     public BufferedReader getReader() {
         return reader;
+    }
+
+    @Override
+    public String getPassSentinel() {
+        return passSentinel;
+    }
+
+    @Override
+    public String getFailSentinel() {
+        return failSentinel;
     }
 
     @Override

@@ -17,6 +17,8 @@ package org.gm4java.engine.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -51,7 +53,7 @@ class SimpleGMServiceTest extends AbstractGMConnectionTest {
     void setup() throws Exception {
         super.setup();
         ArgumentCaptor<String> gmPathCaptor = ArgumentCaptor.forClass(String.class);
-        lenient().when(builder.buildFactory(gmPathCaptor.capture())).thenReturn(factory);
+        lenient().when(builder.buildFactory(gmPathCaptor.capture(), anyMap())).thenReturn(factory);
         lenient().when(factory.getProcess()).thenReturn(process);
         lenient().when(factory.getGMPath()).thenAnswer(invocation -> gmPathCaptor.getValue());
         sut = new SimpleGMService(builder);
@@ -145,7 +147,25 @@ class SimpleGMServiceTest extends AbstractGMConnectionTest {
         sut.getConnection();
 
         assertThat(sut.getGMPath()).isEqualTo(expectedPath);
-        verify(builder).buildFactory(expectedPath);
+        verify(builder).buildFactory(eq(expectedPath), anyMap());
+    }
+
+    @Test
+    void environmentAndVersionAndMaxOutputChars_workAsExpected() throws Exception {
+        sut.putEnvironment("OMP_NUM_THREADS", "1");
+        assertThat(sut.getEnvironment()).containsEntry("OMP_NUM_THREADS", "1");
+        sut.setEnvironment(java.util.Map.of("MAGICK_MEMORY_LIMIT", "128MiB"));
+        assertThat(sut.getEnvironment()).containsOnlyKeys("MAGICK_MEMORY_LIMIT");
+
+        sut.setMaxOutputChars(4096);
+        assertThat(sut.getMaxOutputChars()).isEqualTo(4096);
+        assertThatThrownBy(() -> sut.setMaxOutputChars(-1)).isInstanceOf(IllegalArgumentException.class);
+
+        when(factory.getVersion()).thenReturn(new GMVersion(1, 3, 49));
+        assertThat(sut.getGraphicsMagickVersion()).isEqualTo("1.3.49");
+
+        when(reader.readLine()).thenReturn("OK");
+        assertThat(sut.isHealthy()).isTrue();
     }
 
     @Override

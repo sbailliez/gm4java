@@ -20,14 +20,17 @@ import org.apache.commons.pool2.impl.GenericObjectPool;
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.gm4java.engine.GMConnection;
 
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /**
  * Configuration of {@link PooledGMService} backed by Apache Commons Pool 2 ({@link GenericObjectPoolConfig}).
  * <p>
  * Existing millisecond-based getters and setters are preserved for compatibility alongside {@link Duration}-based
- * alternatives.
+ * alternatives and a fluent {@link #builder()}.
  *
  * @author Kenneth Xu
  */
@@ -44,17 +47,38 @@ public class GMConnectionPoolConfig {
      */
     public static final int DEFAULT_EVICT_AFTER_NUMBER_OF_USE = 0;
 
+    static final String ENV_OMP_NUM_THREADS = "OMP_NUM_THREADS";
+    static final String ENV_MAGICK_TMPDIR = "MAGICK_TMPDIR";
+    static final String ENV_MAGICK_MEMORY_LIMIT = "MAGICK_MEMORY_LIMIT";
+    static final String ENV_MAGICK_MAP_LIMIT = "MAGICK_MAP_LIMIT";
+    static final String ENV_MAGICK_DISK_LIMIT = "MAGICK_DISK_LIMIT";
+    static final String ENV_MAGICK_PIXELS_LIMIT = "MAGICK_PIXELS_LIMIT";
+    static final String ENV_MAGICK_WIDTH_LIMIT = "MAGICK_WIDTH_LIMIT";
+    static final String ENV_MAGICK_HEIGHT_LIMIT = "MAGICK_HEIGHT_LIMIT";
+
     private final GenericObjectPoolConfig<PooledGMConnection> config = new GenericObjectPoolConfig<>();
+    private final Map<String, String> environment = new LinkedHashMap<>();
     private WhenExhaustedAction whenExhaustedAction = WhenExhaustedAction.BLOCK;
     private String gmPath = DEFAULT_GM_PATH;
     private int evictAfterNumberOfUse = DEFAULT_EVICT_AFTER_NUMBER_OF_USE;
     private Duration commandTimeout = Duration.ZERO;
+    private Duration maxConnectionLifetime = Duration.ZERO;
+    private int maxOutputChars;
 
     /**
      * Creates a new configuration with default settings (JMX disabled by default).
      */
     public GMConnectionPoolConfig() {
         config.setJmxEnabled(false);
+    }
+
+    /**
+     * Returns a new fluent builder for {@link GMConnectionPoolConfig}.
+     *
+     * @return a new {@link Builder}
+     */
+    public static Builder builder() {
+        return new Builder();
     }
 
     /**
@@ -529,6 +553,167 @@ public class GMConnectionPoolConfig {
         this.commandTimeout = Objects.requireNonNull(commandTimeout, "commandTimeout");
     }
 
+    /**
+     * Gets the maximum lifetime of a GraphicsMagick process before it is evicted from the pool.
+     * A zero or negative duration disables lifetime-based eviction.
+     *
+     * @return maximum connection lifetime
+     */
+    public Duration getMaxConnectionLifetime() {
+        return maxConnectionLifetime;
+    }
+
+    /**
+     * Sets the maximum lifetime of a GraphicsMagick process before it is evicted from the pool.
+     * A zero or negative duration disables lifetime-based eviction.
+     *
+     * @param maxConnectionLifetime
+     *            maximum connection lifetime
+     */
+    public void setMaxConnectionLifetime(Duration maxConnectionLifetime) {
+        this.maxConnectionLifetime = Objects.requireNonNull(maxConnectionLifetime, "maxConnectionLifetime");
+    }
+
+    /**
+     * Gets the maximum number of output characters buffered from a single GraphicsMagick command.
+     * Zero means unlimited.
+     *
+     * @return maximum buffered output characters, or {@code 0} if unlimited
+     */
+    public int getMaxOutputChars() {
+        return maxOutputChars;
+    }
+
+    /**
+     * Sets the maximum number of output characters buffered from a single GraphicsMagick command.
+     * Zero disables the limit.
+     *
+     * @param maxOutputChars
+     *            maximum buffered output characters (must not be negative)
+     */
+    public void setMaxOutputChars(int maxOutputChars) {
+        if (maxOutputChars < 0) {
+            throw new IllegalArgumentException("maxOutputChars must not be negative");
+        }
+        this.maxOutputChars = maxOutputChars;
+    }
+
+    /**
+     * Returns an immutable copy of the extra environment variables passed to GraphicsMagick processes.
+     *
+     * @return extra environment variables
+     */
+    public Map<String, String> getEnvironment() {
+        return Map.copyOf(environment);
+    }
+
+    /**
+     * Replaces the extra environment variables passed to GraphicsMagick processes.
+     *
+     * @param environment
+     *            environment variables to set
+     */
+    public void setEnvironment(Map<String, String> environment) {
+        Objects.requireNonNull(environment, "environment");
+        this.environment.clear();
+        environment.forEach(this::putEnvironment);
+    }
+
+    /**
+     * Adds or updates a single environment variable passed to GraphicsMagick processes.
+     *
+     * @param name
+     *            environment variable name
+     * @param value
+     *            environment variable value
+     */
+    public void putEnvironment(String name, String value) {
+        this.environment.put(Objects.requireNonNull(name, "name"), Objects.requireNonNull(value, "value"));
+    }
+
+    /**
+     * Sets {@code OMP_NUM_THREADS} for spawned GraphicsMagick processes.
+     *
+     * @param threads
+     *            number of OpenMP threads (must be positive)
+     */
+    public void setOpenMpThreads(int threads) {
+        if (threads <= 0) {
+            throw new IllegalArgumentException("threads must be positive");
+        }
+        putEnvironment(ENV_OMP_NUM_THREADS, Integer.toString(threads));
+    }
+
+    /**
+     * Sets {@code MAGICK_TMPDIR} for spawned GraphicsMagick processes.
+     *
+     * @param tempDirectory
+     *            directory for GraphicsMagick temporary files
+     */
+    public void setTempDirectory(Path tempDirectory) {
+        putEnvironment(ENV_MAGICK_TMPDIR, Objects.requireNonNull(tempDirectory, "tempDirectory").toString());
+    }
+
+    /**
+     * Sets {@code MAGICK_MEMORY_LIMIT} for spawned GraphicsMagick processes (for example {@code "256MiB"}).
+     *
+     * @param limit
+     *            memory limit specification
+     */
+    public void setMemoryLimit(String limit) {
+        putEnvironment(ENV_MAGICK_MEMORY_LIMIT, limit);
+    }
+
+    /**
+     * Sets {@code MAGICK_MAP_LIMIT} for spawned GraphicsMagick processes (for example {@code "512MiB"}).
+     *
+     * @param limit
+     *            memory-map limit specification
+     */
+    public void setMapLimit(String limit) {
+        putEnvironment(ENV_MAGICK_MAP_LIMIT, limit);
+    }
+
+    /**
+     * Sets {@code MAGICK_DISK_LIMIT} for spawned GraphicsMagick processes (for example {@code "1GiB"}).
+     *
+     * @param limit
+     *            disk limit specification
+     */
+    public void setDiskLimit(String limit) {
+        putEnvironment(ENV_MAGICK_DISK_LIMIT, limit);
+    }
+
+    /**
+     * Sets {@code MAGICK_PIXELS_LIMIT} for spawned GraphicsMagick processes (for example {@code "100MP"}).
+     *
+     * @param limit
+     *            pixel count limit specification
+     */
+    public void setPixelsLimit(String limit) {
+        putEnvironment(ENV_MAGICK_PIXELS_LIMIT, limit);
+    }
+
+    /**
+     * Sets {@code MAGICK_WIDTH_LIMIT} for spawned GraphicsMagick processes (for example {@code "10KP"}).
+     *
+     * @param limit
+     *            image width limit specification
+     */
+    public void setWidthLimit(String limit) {
+        putEnvironment(ENV_MAGICK_WIDTH_LIMIT, limit);
+    }
+
+    /**
+     * Sets {@code MAGICK_HEIGHT_LIMIT} for spawned GraphicsMagick processes (for example {@code "10KP"}).
+     *
+     * @param limit
+     *            image height limit specification
+     */
+    public void setHeightLimit(String limit) {
+        putEnvironment(ENV_MAGICK_HEIGHT_LIMIT, limit);
+    }
+
     @SuppressWarnings("deprecation")
     GenericObjectPoolConfig<PooledGMConnection> toPool2Config() {
         GenericObjectPoolConfig<PooledGMConnection> poolConfig = config.clone();
@@ -542,5 +727,190 @@ public class GMConnectionPoolConfig {
             default -> throw new IllegalStateException("Unexpected whenExhaustedAction: " + whenExhaustedAction);
         }
         return poolConfig;
+    }
+
+    /**
+     * Fluent builder for {@link GMConnectionPoolConfig}.
+     */
+    public static final class Builder {
+        private final GMConnectionPoolConfig target = new GMConnectionPoolConfig();
+
+        private Builder() {
+        }
+
+        public Builder maxActive(int maxActive) {
+            target.setMaxActive(maxActive);
+            return this;
+        }
+
+        public Builder maxIdle(int maxIdle) {
+            target.setMaxIdle(maxIdle);
+            return this;
+        }
+
+        public Builder minIdle(int minIdle) {
+            target.setMinIdle(minIdle);
+            return this;
+        }
+
+        public Builder whenExhaustedAction(WhenExhaustedAction action) {
+            target.setWhenExhaustedAction(action);
+            return this;
+        }
+
+        public Builder maxWait(Duration maxWaitDuration) {
+            target.setMaxWaitDuration(maxWaitDuration);
+            return this;
+        }
+
+        public Builder testOnGet(boolean testOnGet) {
+            target.setTestOnGet(testOnGet);
+            return this;
+        }
+
+        public Builder testOnReturn(boolean testOnReturn) {
+            target.setTestOnReturn(testOnReturn);
+            return this;
+        }
+
+        public Builder testWhileIdle(boolean testWhileIdle) {
+            target.setTestWhileIdle(testWhileIdle);
+            return this;
+        }
+
+        public Builder timeBetweenEvictionRuns(Duration duration) {
+            target.setTimeBetweenEvictionRuns(duration);
+            return this;
+        }
+
+        public Builder numTestsPerEvictionRun(int numTests) {
+            target.setNumTestsPerEvictionRun(numTests);
+            return this;
+        }
+
+        public Builder minEvictableIdleDuration(Duration duration) {
+            target.setMinEvictableIdleDuration(duration);
+            return this;
+        }
+
+        public Builder softMinEvictableIdleDuration(Duration duration) {
+            target.setSoftMinEvictableIdleDuration(duration);
+            return this;
+        }
+
+        public Builder lifo(boolean lifo) {
+            target.setLifo(lifo);
+            return this;
+        }
+
+        public Builder jmxEnabled(boolean jmxEnabled) {
+            target.setJmxEnabled(jmxEnabled);
+            return this;
+        }
+
+        public Builder gmPath(String gmPath) {
+            target.setGMPath(gmPath);
+            return this;
+        }
+
+        public Builder evictAfterNumberOfUse(int count) {
+            target.setEvictAfterNumberOfUse(count);
+            return this;
+        }
+
+        public Builder commandTimeout(Duration timeout) {
+            target.setCommandTimeout(timeout);
+            return this;
+        }
+
+        public Builder maxConnectionLifetime(Duration lifetime) {
+            target.setMaxConnectionLifetime(lifetime);
+            return this;
+        }
+
+        public Builder maxOutputChars(int maxOutputChars) {
+            target.setMaxOutputChars(maxOutputChars);
+            return this;
+        }
+
+        public Builder environment(String name, String value) {
+            target.putEnvironment(name, value);
+            return this;
+        }
+
+        public Builder environment(Map<String, String> environment) {
+            target.setEnvironment(environment);
+            return this;
+        }
+
+        public Builder openMpThreads(int threads) {
+            target.setOpenMpThreads(threads);
+            return this;
+        }
+
+        public Builder tempDirectory(Path tempDirectory) {
+            target.setTempDirectory(tempDirectory);
+            return this;
+        }
+
+        public Builder memoryLimit(String limit) {
+            target.setMemoryLimit(limit);
+            return this;
+        }
+
+        public Builder mapLimit(String limit) {
+            target.setMapLimit(limit);
+            return this;
+        }
+
+        public Builder diskLimit(String limit) {
+            target.setDiskLimit(limit);
+            return this;
+        }
+
+        public Builder pixelsLimit(String limit) {
+            target.setPixelsLimit(limit);
+            return this;
+        }
+
+        public Builder widthLimit(String limit) {
+            target.setWidthLimit(limit);
+            return this;
+        }
+
+        public Builder heightLimit(String limit) {
+            target.setHeightLimit(limit);
+            return this;
+        }
+
+        /**
+         * Builds a copy of the configured {@link GMConnectionPoolConfig}.
+         *
+         * @return the built configuration
+         */
+        public GMConnectionPoolConfig build() {
+            GMConnectionPoolConfig copy = new GMConnectionPoolConfig();
+            copy.setMaxActive(target.getMaxActive());
+            copy.setMaxIdle(target.getMaxIdle());
+            copy.setMinIdle(target.getMinIdle());
+            copy.setWhenExhaustedAction(target.getWhenExhaustedAction());
+            copy.setMaxWaitDuration(target.getMaxWaitDuration());
+            copy.setTestOnGet(target.getTestOnGet());
+            copy.setTestOnReturn(target.getTestOnReturn());
+            copy.setTestWhileIdle(target.getTestWhileIdle());
+            copy.setTimeBetweenEvictionRuns(target.getTimeBetweenEvictionRuns());
+            copy.setNumTestsPerEvictionRun(target.getNumTestsPerEvictionRun());
+            copy.setMinEvictableIdleDuration(target.getMinEvictableIdleDuration());
+            copy.setSoftMinEvictableIdleDuration(target.getSoftMinEvictableIdleDuration());
+            copy.setLifo(target.isLifo());
+            copy.setJmxEnabled(target.isJmxEnabled());
+            copy.setGMPath(target.getGMPath());
+            copy.setEvictAfterNumberOfUse(target.getEvictAfterNumberOfUse());
+            copy.setCommandTimeout(target.getCommandTimeout());
+            copy.setMaxConnectionLifetime(target.getMaxConnectionLifetime());
+            copy.setMaxOutputChars(target.getMaxOutputChars());
+            copy.setEnvironment(target.getEnvironment());
+            return copy;
+        }
     }
 }

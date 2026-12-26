@@ -1,0 +1,306 @@
+/*
+ * Copyright (c) 2011 Original Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.gm4java.engine;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Zero-dependency fluent builder for GraphicsMagick batch commands.
+ * <p>
+ * Example:
+ * <pre>{@code
+ * GMCommand.convert()
+ *     .input(sourcePath)
+ *     .resize(300, 300)
+ *     .stripProfiles()
+ *     .quality(85)
+ *     .output(targetPath)
+ *     .execute(gmService);
+ * }</pre>
+ */
+public final class GMCommand {
+    private final List<String> args = new ArrayList<>();
+
+    private GMCommand(String subcommand) {
+        Objects.requireNonNull(subcommand, "subcommand");
+        if (subcommand.isBlank()) {
+            throw new IllegalArgumentException("subcommand must not be blank");
+        }
+        args.add(subcommand);
+    }
+
+    /**
+     * Creates a new {@code convert} command builder.
+     *
+     * @return a new command builder
+     */
+    public static GMCommand convert() {
+        return new GMCommand("convert");
+    }
+
+    /**
+     * Creates a new {@code identify} command builder.
+     *
+     * @return a new command builder
+     */
+    public static GMCommand identify() {
+        return new GMCommand("identify");
+    }
+
+    /**
+     * Creates a new {@code composite} command builder.
+     *
+     * @return a new command builder
+     */
+    public static GMCommand composite() {
+        return new GMCommand("composite");
+    }
+
+    /**
+     * Creates a new {@code mogrify} command builder.
+     *
+     * @return a new command builder
+     */
+    public static GMCommand mogrify() {
+        return new GMCommand("mogrify");
+    }
+
+    /**
+     * Creates a new command builder for an arbitrary GraphicsMagick subcommand.
+     *
+     * @param subcommand
+     *            the subcommand name (for example {@code "convert"} or {@code "identify"})
+     * @return a new command builder
+     */
+    public static GMCommand of(String subcommand) {
+        return new GMCommand(subcommand);
+    }
+
+    /**
+     * Appends a single raw argument.
+     *
+     * @param argument
+     *            the argument to append
+     * @return this builder
+     */
+    public GMCommand arg(String argument) {
+        args.add(Objects.requireNonNull(argument, "argument"));
+        return this;
+    }
+
+    /**
+     * Appends multiple raw arguments.
+     *
+     * @param arguments
+     *            the arguments to append
+     * @return this builder
+     */
+    public GMCommand args(String... arguments) {
+        Objects.requireNonNull(arguments, "arguments");
+        for (String argument : arguments) {
+            args.add(Objects.requireNonNull(argument, "arguments element"));
+        }
+        return this;
+    }
+
+    /**
+     * Appends a single flag option (such as {@code "-ping"}).
+     *
+     * @param flag
+     *            the flag to append
+     * @return this builder
+     */
+    public GMCommand flag(String flag) {
+        return arg(flag);
+    }
+
+    /**
+     * Appends an option and its value (such as {@code "-format"}, {@code "%w %h"}).
+     *
+     * @param option
+     *            the option name
+     * @param value
+     *            the option value
+     * @return this builder
+     */
+    public GMCommand option(String option, String value) {
+        Objects.requireNonNull(option, "option");
+        Objects.requireNonNull(value, "value");
+        args.add(option);
+        args.add(value);
+        return this;
+    }
+
+    /**
+     * Appends an input image path.
+     *
+     * @param path
+     *            input image path
+     * @return this builder
+     */
+    public GMCommand input(Path path) {
+        return arg(Objects.requireNonNull(path, "path").toString());
+    }
+
+    /**
+     * Appends an input image file.
+     *
+     * @param file
+     *            input image file
+     * @return this builder
+     */
+    public GMCommand input(File file) {
+        return arg(Objects.requireNonNull(file, "file").getPath());
+    }
+
+    /**
+     * Appends an output image path.
+     *
+     * @param path
+     *            output image path
+     * @return this builder
+     */
+    public GMCommand output(Path path) {
+        return arg(Objects.requireNonNull(path, "path").toString());
+    }
+
+    /**
+     * Appends an output image file.
+     *
+     * @param file
+     *            output image file
+     * @return this builder
+     */
+    public GMCommand output(File file) {
+        return arg(Objects.requireNonNull(file, "file").getPath());
+    }
+
+    /**
+     * Appends {@code -ping}.
+     *
+     * @return this builder
+     */
+    public GMCommand ping() {
+        return flag("-ping");
+    }
+
+    /**
+     * Appends {@code -format <format>}.
+     *
+     * @param format
+     *            the GraphicsMagick format string
+     * @return this builder
+     */
+    public GMCommand format(String format) {
+        return option("-format", format);
+    }
+
+    /**
+     * Appends {@code -resize <width>x<height>}.
+     *
+     * @param width
+     *            target width in pixels (must be positive)
+     * @param height
+     *            target height in pixels (must be positive)
+     * @return this builder
+     */
+    public GMCommand resize(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("width and height must be positive");
+        }
+        return option("-resize", width + "x" + height);
+    }
+
+    /**
+     * Appends {@code -resize <geometry>}.
+     *
+     * @param geometry
+     *            the GraphicsMagick geometry specification (for example {@code "300x300>"})
+     * @return this builder
+     */
+    public GMCommand resize(String geometry) {
+        return option("-resize", geometry);
+    }
+
+    /**
+     * Appends {@code -quality <quality>}.
+     *
+     * @param quality
+     *            image quality value (0 to 100)
+     * @return this builder
+     */
+    public GMCommand quality(double quality) {
+        return option("-quality", Double.toString(quality));
+    }
+
+    /**
+     * Appends {@code +profile *}.
+     *
+     * @return this builder
+     */
+    public GMCommand stripProfiles() {
+        return option("+profile", "*");
+    }
+
+    /**
+     * Appends {@code -limit threads <threads>}.
+     *
+     * @param threads
+     *            maximum number of threads (must be positive)
+     * @return this builder
+     */
+    public GMCommand limitThreads(int threads) {
+        if (threads <= 0) {
+            throw new IllegalArgumentException("threads must be positive");
+        }
+        args.add("-limit");
+        args.add("threads");
+        args.add(Integer.toString(threads));
+        return this;
+    }
+
+    /**
+     * Returns an immutable copy of the command and its arguments.
+     *
+     * @return immutable command list
+     */
+    public List<String> toCommandList() {
+        return List.copyOf(args);
+    }
+
+    /**
+     * Executes this command using the given {@link GMExecutor}.
+     *
+     * @param executor
+     *            the executor to run the command against
+     * @return the output returned by GraphicsMagick
+     * @throws IOException
+     *             when GraphicsMagick encounters an IO error
+     * @throws GMException
+     *             when GraphicsMagick returns a non-IO error
+     * @throws GMServiceException
+     *             when communicating with the GraphicsMagick process fails
+     */
+    public String execute(GMExecutor executor) throws IOException, GMException, GMServiceException {
+        Objects.requireNonNull(executor, "executor");
+        return executor.execute(toCommandList());
+    }
+}

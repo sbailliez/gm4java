@@ -15,6 +15,8 @@
  */
 package org.gm4java.engine;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Indicates error communicating with the GraphicsMagick process.
  *
@@ -30,7 +32,7 @@ public class GMServiceException extends Exception {
      * @param message
      *            the detailed message of the exception.
      */
-    public GMServiceException(String message) {
+    public GMServiceException(@Nullable String message) {
         super(message);
     }
 
@@ -42,7 +44,7 @@ public class GMServiceException extends Exception {
      * @param cause
      *            the cause of the error.
      */
-    public GMServiceException(String message, Throwable cause) {
+    public GMServiceException(@Nullable String message, Throwable cause) {
         super(message, cause);
     }
 

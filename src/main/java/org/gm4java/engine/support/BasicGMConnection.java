@@ -47,15 +47,25 @@ class BasicGMConnection implements GMConnection {
 
     private @Nullable ReaderWriterProcess process;
     private final Duration commandTimeout;
+    private final int maxOutputChars;
     private final StringBuilder sb = new StringBuilder();
 
     BasicGMConnection(ReaderWriterProcess process) throws GMServiceException {
-        this(process, Duration.ZERO);
+        this(process, Duration.ZERO, 0);
     }
 
     BasicGMConnection(ReaderWriterProcess process, @Nullable Duration commandTimeout) throws GMServiceException {
+        this(process, commandTimeout, 0);
+    }
+
+    BasicGMConnection(ReaderWriterProcess process, @Nullable Duration commandTimeout, int maxOutputChars)
+            throws GMServiceException {
         this.process = Objects.requireNonNull(process, "process");
         this.commandTimeout = commandTimeout == null ? Duration.ZERO : commandTimeout;
+        if (maxOutputChars < 0) {
+            throw new IllegalArgumentException("maxOutputChars must not be negative");
+        }
+        this.maxOutputChars = maxOutputChars;
     }
 
     @Override
@@ -130,7 +140,7 @@ class BasicGMConnection implements GMConnection {
         long timeoutNanos = commandTimeout.toNanos();
         return TimeoutScheduler.INSTANCE.schedule(() -> {
             timedOut.set(true);
-            current.destroy();
+            Thread.ofVirtual().name("gm4java-destroy").start(current::destroy);
         }, timeoutNanos, TimeUnit.NANOSECONDS);
     }
 
@@ -175,19 +185,28 @@ class BasicGMConnection implements GMConnection {
 
     private String readResult(ReaderWriterProcess current, AtomicBoolean timedOut)
             throws IOException, GMServiceException, GMException {
+        String passSentinel = current.getPassSentinel();
+        String failSentinel = current.getFailSentinel();
         String line;
         BufferedReader fromGm = current.getReader();
         sb.setLength(0);
         while ((line = readLine(fromGm)) != null) {
-            if (line.equals(Constants.GM_PASS)) {
+            if (line.equals(passSentinel)) {
                 return getGMOutput();
             }
-            if (line.equals(Constants.GM_FAIL)) {
+            if (line.equals(failSentinel)) {
                 String output = getGMOutput();
                 if (isIOError(output)) {
                     throw new IOException(output);
                 }
                 throw new GMException(output);
+            }
+            if (maxOutputChars > 0 && sb.length() + line.length() > maxOutputChars) {
+                sb.setLength(0);
+                sb.trimToSize();
+                close();
+                throw new GMServiceException(
+                        "GraphicsMagick output exceeded maximum allowed size of " + maxOutputChars + " characters");
             }
             sb.append(line).append(EOL);
         }

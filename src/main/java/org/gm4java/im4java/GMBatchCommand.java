@@ -77,6 +77,7 @@ public class GMBatchCommand extends ImageCommand {
      * This implementation uses {@link GMExecutor} to execute the command.
      */
     @Override
+    @SuppressWarnings("NonApiType")
     protected int run(LinkedList<String> pArgs) throws Exception {
         int rc;
         try {

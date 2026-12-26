@@ -109,6 +109,22 @@ public interface GMService extends GMExecutor, AutoCloseable {
     GMConnection getConnection() throws GMServiceException;
 
     /**
+     * Checks whether this service can communicate with GraphicsMagick.
+     * <p>
+     * The default implementation executes {@code "ping"} and returns {@code true} if it succeeds.
+     *
+     * @return {@code true} if the service is healthy
+     */
+    default boolean isHealthy() {
+        try {
+            execute("ping");
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
      * Releases any resources held by this service (such as pooled GraphicsMagick processes).
      * <p>
      * The default implementation does nothing.

@@ -18,6 +18,7 @@ package org.gm4java.engine.support;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Writer;
+import java.util.Map;
 
 /**
  * An abstraction for a connected process with reader and writer.
@@ -42,11 +43,38 @@ interface ReaderWriterProcess {
          *             if the process cannot be started
          */
         ReaderWriterProcess getProcess(String... command) throws IOException;
+
+        /**
+         * Starts a new connected process with the given environment variables and batch sentinel tokens.
+         *
+         * @param environment
+         *            extra environment variables to set for the child process
+         * @param passSentinel
+         *            token emitted by GraphicsMagick on command success
+         * @param failSentinel
+         *            token emitted by GraphicsMagick on command failure
+         * @param command
+         *            the command and arguments to execute
+         * @return the connected process
+         * @throws IOException
+         *             if the process cannot be started
+         */
+        default ReaderWriterProcess getProcess(
+                Map<String, String> environment,
+                String passSentinel,
+                String failSentinel,
+                String... command) throws IOException {
+            return getProcess(command);
+        }
     }
 
     Writer getWriter();
 
     BufferedReader getReader();
+
+    String getPassSentinel();
+
+    String getFailSentinel();
 
     boolean isAlive();
 

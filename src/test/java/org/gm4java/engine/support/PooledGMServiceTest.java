@@ -17,6 +17,8 @@ package org.gm4java.engine.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -75,7 +77,7 @@ class PooledGMServiceTest {
             GMProcessFactory factory = mock(GMProcessFactory.class);
             when(factory.getProcess()).thenReturn(process);
             GMProcessFactory.Builder builder = mock(GMProcessFactory.Builder.class);
-            when(builder.buildFactory(PATH_TO_GM)).thenReturn(factory);
+            when(builder.buildFactory(eq(PATH_TO_GM), anyMap())).thenReturn(factory);
 
             service.setProcessFactoryBuilder(builder);
             try (GMConnection c = service.getConnection()) {
@@ -83,7 +85,7 @@ class PooledGMServiceTest {
                 assertThat(c).isNotNull();
             }
             assertThat(service.getNumIdle()).isEqualTo(1);
-            verify(builder).buildFactory(PATH_TO_GM);
+            verify(builder).buildFactory(eq(PATH_TO_GM), anyMap());
         }
     }
 
@@ -202,6 +204,8 @@ class PooledGMServiceTest {
             ReaderWriterProcess process = mock(ReaderWriterProcess.class);
             when(process.isAlive()).thenReturn(true);
             when(process.getWriter()).thenReturn(mock(java.io.Writer.class));
+            when(process.getPassSentinel()).thenReturn(Constants.GM_PASS);
+            when(process.getFailSentinel()).thenReturn(Constants.GM_FAIL);
             java.io.BufferedReader reader = mock(java.io.BufferedReader.class);
             when(reader.readLine()).thenThrow(new IllegalStateException("original root cause"));
             when(process.getReader()).thenReturn(reader);
@@ -215,6 +219,32 @@ class PooledGMServiceTest {
             verify(process).destroy();
             assertThat(realService.getNumActive()).isZero();
         }
+    }
+
+    @Test
+    void isHealthy_usesPingWithoutIncrementingUseCount() throws Exception {
+        when(connection.ping()).thenReturn(true, false);
+        assertThat(sut.isHealthy()).isTrue();
+        assertThat(sut.isHealthy()).isFalse();
+        verify(pool, org.mockito.Mockito.times(2)).releaseObject(connection);
+    }
+
+    @Test
+    void isHealthy_returnsFalse_whenBorrowFails() throws Exception {
+        when(pool.borrowObject()).thenThrow(new GMServiceException("down"));
+        assertThat(sut.isHealthy()).isFalse();
+    }
+
+    @Test
+    void operabilityMethods_delegateToPool() throws Exception {
+        PoolStats stats = new PoolStats(1, 2, 0, 3, 10, 9, 1, java.time.Duration.ofMillis(5));
+        when(pool.getPoolStats()).thenReturn(stats);
+        when(pool.getGraphicsMagickVersion()).thenReturn(new GMVersion(1, 3, 49));
+
+        sut.preparePool();
+        verify(pool).preparePoolSafely();
+        assertThat(sut.getGraphicsMagickVersion()).isEqualTo("1.3.49");
+        assertThat(sut.getPoolStats()).isEqualTo(stats);
     }
 
     @Test

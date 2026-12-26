@@ -29,6 +29,7 @@ import org.mockito.Mock;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Test cases for {@link PooledGMConnection}.
@@ -110,6 +111,22 @@ class PooledGMConnectionTest extends AbstractGMConnectionTest {
         assertThatThrownBy(() -> sut.ensureHealthy())
                 .isInstanceOf(GMServiceException.class)
                 .hasMessageContaining("alive");
+    }
+
+    @Test
+    void ensureHealthy_chokes_whenMaxConnectionLifetimeExceeded() throws Exception {
+        AtomicLong clock = new AtomicLong(0L);
+        when(pool.getMaxConnectionLifetime()).thenReturn(Duration.ofSeconds(10));
+        PooledGMConnection aged = new PooledGMConnection(pool, clock::get);
+
+        assertThat(aged.isHealthy()).isTrue();
+        aged.ensureHealthy();
+
+        clock.set(Duration.ofSeconds(10).toNanos());
+        assertThat(aged.isHealthy()).isFalse();
+        assertThatThrownBy(aged::ensureHealthy)
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("lifetime");
     }
 
     @Test

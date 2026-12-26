@@ -63,6 +63,8 @@ public abstract class AbstractGMConnectionTest {
         writer = new CharArrayWriter();
         lenient().when(process.getWriter()).thenReturn(writer);
         lenient().when(process.getReader()).thenReturn(reader);
+        lenient().when(process.getPassSentinel()).thenReturn(Constants.GM_PASS);
+        lenient().when(process.getFailSentinel()).thenReturn(Constants.GM_FAIL);
         lenient().when(process.isAlive()).thenReturn(true);
     }
 

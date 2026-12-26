@@ -15,6 +15,8 @@
  */
 package org.gm4java.engine;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Captures the error returned from GraphicsMagick process.
  *
@@ -30,7 +32,7 @@ public class GMException extends Exception {
      * @param message
      *            the detailed message returned by GraphicsMagick
      */
-    public GMException(String message) {
+    public GMException(@Nullable String message) {
         super(message);
     }
 
@@ -42,7 +44,7 @@ public class GMException extends Exception {
      * @param cause
      *            the underlying cause of the error
      */
-    public GMException(String message, Throwable cause) {
+    public GMException(@Nullable String message, Throwable cause) {
         super(message, cause);
     }
 }

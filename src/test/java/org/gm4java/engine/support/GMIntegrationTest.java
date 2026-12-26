@@ -18,6 +18,7 @@ package org.gm4java.engine.support;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import org.gm4java.engine.GMCommand;
 import org.gm4java.engine.GMException;
 import org.gm4java.im4java.GMBatchCommand;
 import org.gm4java.im4java.GMOperation;
@@ -32,6 +33,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -81,33 +83,65 @@ class GMIntegrationTest {
         Path output = tempDir.resolve("resized.png");
 
         try (SimpleGMService service = new SimpleGMService()) {
+            assertThat(service.getGraphicsMagickVersion()).matches("\\d+\\.\\d+\\.\\d+");
             String identity = service.execute("identify", "-ping", "-format", "%w\n%h\n%m", input.toString());
             assertThat(identity.lines().toList()).containsExactly("300", "500", "PNG");
 
-            service.execute("convert", input.toString(), "-resize", "100x100", output.toString());
+            GMCommand.convert()
+                    .input(input)
+                    .resize(100, 100)
+                    .output(output)
+                    .execute(service);
             assertThat(output).exists();
 
-            String resizedIdentity = service.execute("identify", "-ping", "-format", "%w %h", output.toString());
+            String resizedIdentity = GMCommand.identify()
+                    .ping()
+                    .format("%w %h")
+                    .input(output)
+                    .execute(service);
             assertThat(resizedIdentity).isEqualTo("60 100");
         }
     }
 
     @Test
-    void pooledGMService_preservesQuotedArgumentsWithTrailingText() throws Exception {
+    void pooledGMService_preservesQuotedArgumentsAndOkNgOutputWithoutDesync() throws Exception {
         Path input = copySampleImage();
-        Path output = tempDir.resolve("commented.miff");
+        Path quoted = tempDir.resolve("commented.miff");
+        Path okFile = tempDir.resolve("ok.miff");
+        Path ngFile = tempDir.resolve("ng.miff");
         String comment = "hello \"gm4java\" world!";
 
-        GMConnectionPoolConfig config = new GMConnectionPoolConfig();
-        config.setMaxActive(2);
-        config.setTestOnGet(true);
+        GMConnectionPoolConfig config = GMConnectionPoolConfig.builder()
+                .maxActive(1)
+                .minIdle(1)
+                .testOnGet(true)
+                .openMpThreads(1)
+                .memoryLimit("128MiB")
+                .maxOutputChars(65536)
+                .commandTimeout(Duration.ofSeconds(10))
+                .build();
         PooledGMService service = new PooledGMService(config);
         try (service) {
-            service.execute("convert", input.toString(), "-comment", comment, output.toString());
-            String actual = service.execute("identify", "-format", "%c", output.toString());
-            assertThat(actual).isEqualTo(comment);
-            assertThat(service.getNumActive()).isZero();
+            service.preparePool();
+            assertThat(service.isHealthy()).isTrue();
+            assertThat(service.getGraphicsMagickVersion()).matches("\\d+\\.\\d+\\.\\d+");
             assertThat(service.getNumIdle()).isEqualTo(1);
+
+            service.execute("convert", input.toString(), "-comment", comment, quoted.toString());
+            assertThat(service.execute("identify", "-format", "%c", quoted.toString())).isEqualTo(comment);
+
+            // Random per-process sentinels ensure literal "OK" and "NG" lines do not desync the batch stream
+            service.execute("convert", input.toString(), "-comment", "OK", okFile.toString());
+            service.execute("convert", input.toString(), "-comment", "NG", ngFile.toString());
+            assertThat(service.execute("identify", "-format", "%c", okFile.toString())).isEqualTo("OK");
+            assertThat(service.execute("identify", "-format", "%c", ngFile.toString())).isEqualTo("NG");
+            assertThat(service.execute("identify", "-ping", "-format", "%w %h", input.toString()))
+                    .isEqualTo("300 500");
+
+            PoolStats stats = service.getPoolStats();
+            assertThat(stats.numActive()).isZero();
+            assertThat(stats.numIdle()).isEqualTo(1);
+            assertThat(stats.borrowedCount()).isGreaterThanOrEqualTo(6);
         }
         assertThat(service.getNumIdle()).isZero();
     }
@@ -134,10 +168,11 @@ class GMIntegrationTest {
     @Test
     void pooledGMService_supportsConcurrentExecutionAndEviction() throws Exception {
         Path input = copySampleImage();
-        GMConnectionPoolConfig config = new GMConnectionPoolConfig();
-        config.setMaxActive(4);
-        config.setEvictAfterNumberOfUse(3);
-        config.setTestOnGet(true);
+        GMConnectionPoolConfig config = GMConnectionPoolConfig.builder()
+                .maxActive(4)
+                .evictAfterNumberOfUse(3)
+                .testOnGet(true)
+                .build();
 
         try (PooledGMService service = new PooledGMService(config);
                 ExecutorService executor = Executors.newFixedThreadPool(4)) {

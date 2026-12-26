@@ -17,6 +17,8 @@ package org.gm4java.engine.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -67,9 +69,11 @@ class GMConnectionPoolTest {
         lenient().when(reader.readLine()).thenReturn("OK");
         lenient().when(process.getWriter()).thenReturn(writer);
         lenient().when(process.getReader()).thenReturn(reader);
+        lenient().when(process.getPassSentinel()).thenReturn(Constants.GM_PASS);
+        lenient().when(process.getFailSentinel()).thenReturn(Constants.GM_FAIL);
         lenient().when(process.isAlive()).thenReturn(true);
         ArgumentCaptor<String> gmPathCaptor = ArgumentCaptor.forClass(String.class);
-        lenient().when(builder.buildFactory(gmPathCaptor.capture())).thenReturn(factory);
+        lenient().when(builder.buildFactory(gmPathCaptor.capture(), anyMap())).thenReturn(factory);
         lenient().when(factory.getProcess()).thenReturn(process);
         lenient().when(factory.getGMPath()).thenAnswer(invocation -> gmPathCaptor.getValue());
 
@@ -236,7 +240,7 @@ class GMConnectionPoolTest {
         sut.borrowObject();
 
         assertThat(sut.getGMPath()).isEqualTo(gmPath);
-        verify(builder).buildFactory(gmPath);
+        verify(builder).buildFactory(eq(gmPath), anyMap());
     }
 
     @Test
@@ -255,6 +259,70 @@ class GMConnectionPoolTest {
         growConfig.setWhenExhaustedAction(WhenExhaustedAction.GROW);
         assertThat(growConfig.toPool2Config().getBlockWhenExhausted()).isFalse();
         assertThat(growConfig.toPool2Config().getMaxTotal()).isEqualTo(-1);
+        @SuppressWarnings("deprecation")
+        GMConnectionPoolConfig config2 = GMConnectionPoolConfig.builder()
+                .maxActive(4)
+                .maxIdle(2)
+                .minIdle(1)
+                .whenExhaustedAction(WhenExhaustedAction.BLOCK)
+                .maxWait(java.time.Duration.ofSeconds(5))
+                .testOnGet(true)
+                .testOnReturn(true)
+                .testWhileIdle(true)
+                .timeBetweenEvictionRuns(java.time.Duration.ofMinutes(1))
+                .numTestsPerEvictionRun(2)
+                .minEvictableIdleDuration(java.time.Duration.ofMinutes(5))
+                .softMinEvictableIdleDuration(java.time.Duration.ofMinutes(2))
+                .lifo(false)
+                .jmxEnabled(false)
+                .gmPath("/opt/gm")
+                .evictAfterNumberOfUse(100)
+                .commandTimeout(java.time.Duration.ofSeconds(30))
+                .maxConnectionLifetime(java.time.Duration.ofMinutes(10))
+                .maxOutputChars(65536)
+                .openMpThreads(1)
+                .tempDirectory(java.nio.file.Path.of("/tmp"))
+                .memoryLimit("256MiB")
+                .mapLimit("512MiB")
+                .diskLimit("1GiB")
+                .pixelsLimit("100MP")
+                .widthLimit("10KP")
+                .heightLimit("10KP")
+                .environment("CUSTOM", "value")
+                .build();
+
+        assertThat(config2.getMaxActive()).isEqualTo(4);
+        assertThat(config2.getMaxIdle()).isEqualTo(2);
+        assertThat(config2.getMinIdle()).isEqualTo(1);
+        assertThat(config2.getWhenExhaustedAction()).isEqualTo(WhenExhaustedAction.BLOCK);
+        assertThat(config2.getMaxWaitDuration()).isEqualTo(java.time.Duration.ofSeconds(5));
+        assertThat(config2.getTestOnGet()).isTrue();
+        assertThat(config2.getTestOnReturn()).isTrue();
+        assertThat(config2.getTestWhileIdle()).isTrue();
+        assertThat(config2.getTimeBetweenEvictionRuns()).isEqualTo(java.time.Duration.ofMinutes(1));
+        assertThat(config2.getNumTestsPerEvictionRun()).isEqualTo(2);
+        assertThat(config2.getMinEvictableIdleDuration()).isEqualTo(java.time.Duration.ofMinutes(5));
+        assertThat(config2.getSoftMinEvictableIdleDuration()).isEqualTo(java.time.Duration.ofMinutes(2));
+        assertThat(config2.isLifo()).isFalse();
+        assertThat(config2.isJmxEnabled()).isFalse();
+        assertThat(config2.getGMPath()).isEqualTo("/opt/gm");
+        assertThat(config2.getEvictAfterNumberOfUse()).isEqualTo(100);
+        assertThat(config2.getCommandTimeout()).isEqualTo(java.time.Duration.ofSeconds(30));
+        assertThat(config2.getMaxConnectionLifetime()).isEqualTo(java.time.Duration.ofMinutes(10));
+        assertThat(config2.getMaxOutputChars()).isEqualTo(65536);
+        assertThat(config2.getEnvironment())
+                .containsEntry("OMP_NUM_THREADS", "1")
+                .containsEntry("MAGICK_TMPDIR", "/tmp")
+                .containsEntry("MAGICK_MEMORY_LIMIT", "256MiB")
+                .containsEntry("MAGICK_MAP_LIMIT", "512MiB")
+                .containsEntry("MAGICK_DISK_LIMIT", "1GiB")
+                .containsEntry("MAGICK_PIXELS_LIMIT", "100MP")
+                .containsEntry("MAGICK_WIDTH_LIMIT", "10KP")
+                .containsEntry("MAGICK_HEIGHT_LIMIT", "10KP")
+                .containsEntry("CUSTOM", "value");
+
+        assertThatThrownBy(() -> config2.setOpenMpThreads(0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> config2.setMaxOutputChars(-1)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

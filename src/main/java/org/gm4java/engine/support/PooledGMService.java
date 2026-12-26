@@ -86,6 +86,55 @@ public class PooledGMService implements GMService {
     }
 
     /**
+     * {@inheritDoc}
+     * <p>
+     * Uses a lightweight {@code ping} that does not count against {@code evictAfterNumberOfUse}.
+     */
+    @Override
+    public boolean isHealthy() {
+        try {
+            PooledGMConnection connection = pool.borrowObject();
+            try {
+                return connection.ping();
+            } finally {
+                pool.releaseObject(connection);
+            }
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Eagerly detects the installed GraphicsMagick version and populates the pool up to {@code minIdle}.
+     *
+     * @throws GMServiceException
+     *             if detecting GraphicsMagick or starting idle processes fails
+     */
+    public void preparePool() throws GMServiceException {
+        pool.preparePoolSafely();
+    }
+
+    /**
+     * Returns the detected version string of the configured GraphicsMagick executable (for example {@code "1.3.49"}).
+     *
+     * @return the detected GraphicsMagick version
+     * @throws GMServiceException
+     *             if detecting the GraphicsMagick version fails
+     */
+    public String getGraphicsMagickVersion() throws GMServiceException {
+        return pool.getGraphicsMagickVersion().toString();
+    }
+
+    /**
+     * Returns a snapshot of operational pool metrics.
+     *
+     * @return the current {@link PoolStats}
+     */
+    public PoolStats getPoolStats() {
+        return pool.getPoolStats();
+    }
+
+    /**
      * Returns the number of connections currently borrowed from the pool.
      *
      * @return the number of active connections

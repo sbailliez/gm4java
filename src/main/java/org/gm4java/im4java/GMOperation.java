@@ -326,7 +326,8 @@ public class GMOperation extends org.im4java.core.GMOperation {
         if (isBlank(text)) {
             throw new IllegalArgumentException("Text string must be defined");
         }
-        draw(String.format(Locale.ENGLISH, "text %d %d '%s'", offsetX, offsetY, text));
+        String escaped = text.replace("\\", "\\\\").replace("'", "\\'");
+        draw(String.format(Locale.ENGLISH, "text %d %d '%s'", offsetX, offsetY, escaped));
         return this;
     }
 

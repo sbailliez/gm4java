@@ -21,11 +21,13 @@ import org.apache.commons.pool2.impl.DefaultPooledObject;
 import org.apache.commons.pool2.impl.GenericObjectPool;
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.gm4java.engine.GMServiceException;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -39,8 +41,11 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
 
     private volatile GMProcessFactory.Builder builder;
     private volatile GMProcessFactory gmFactory;
+    private volatile Map<String, String> environment;
     private volatile int evictAfterNumberOfUse;
     private volatile Duration commandTimeout;
+    private volatile Duration maxConnectionLifetime;
+    private volatile int maxOutputChars;
 
     /**
      * Construct a new instance of {@linkplain GMConnectionPool}.
@@ -57,8 +62,11 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
         factory.pool = this;
         this.evictAfterNumberOfUse = config.getEvictAfterNumberOfUse();
         this.commandTimeout = config.getCommandTimeout();
+        this.maxConnectionLifetime = config.getMaxConnectionLifetime();
+        this.maxOutputChars = config.getMaxOutputChars();
+        this.environment = config.getEnvironment();
         this.builder = GMProcessFactoryImpl.BUILDER;
-        this.gmFactory = builder.buildFactory(config.getGMPath());
+        this.gmFactory = builder.buildFactory(config.getGMPath(), environment);
     }
 
     private static GenericObjectPoolConfig<PooledGMConnection> toPool2Config(GMConnectionPoolConfig config) {
@@ -105,6 +113,43 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
         }
     }
 
+    void preparePoolSafely() throws GMServiceException {
+        try {
+            gmFactory.getVersion();
+            super.preparePool();
+        } catch (RuntimeException e) {
+            if (e.getCause() instanceof IOException io) {
+                throw new GMServiceException(io.getMessage(), io);
+            }
+            throw e;
+        } catch (Exception e) {
+            throw new GMServiceException(e.getMessage(), e);
+        }
+    }
+
+    GMVersion getGraphicsMagickVersion() throws GMServiceException {
+        try {
+            return gmFactory.getVersion();
+        } catch (RuntimeException e) {
+            if (e.getCause() instanceof IOException io) {
+                throw new GMServiceException(io.getMessage(), io);
+            }
+            throw e;
+        }
+    }
+
+    PoolStats getPoolStats() {
+        return new PoolStats(
+                getNumActive(),
+                getNumIdle(),
+                getNumWaiters(),
+                getCreatedCount(),
+                getBorrowedCount(),
+                getReturnedCount(),
+                getDestroyedCount(),
+                getMeanBorrowWaitDuration());
+    }
+
     /**
      * Gets the path to GraphicsMagick executable set by {@link #setGMPath(String)} or
      * {@link GMConnectionPoolConfig#DEFAULT_GM_PATH} if it was not explicitly set.
@@ -123,7 +168,7 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
      */
     public void setGMPath(String gmPath) {
         Objects.requireNonNull(gmPath, "gmPath");
-        this.gmFactory = builder.buildFactory(gmPath);
+        this.gmFactory = builder.buildFactory(gmPath, environment);
     }
 
     /**
@@ -154,9 +199,32 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
         this.commandTimeout = Objects.requireNonNull(commandTimeout, "commandTimeout");
     }
 
+    Duration getMaxConnectionLifetime() {
+        return maxConnectionLifetime;
+    }
+
+    void setMaxConnectionLifetime(Duration maxConnectionLifetime) {
+        this.maxConnectionLifetime = Objects.requireNonNull(maxConnectionLifetime, "maxConnectionLifetime");
+    }
+
+    int getMaxOutputChars() {
+        return maxOutputChars;
+    }
+
+    void setMaxOutputChars(int maxOutputChars) {
+        if (maxOutputChars < 0) {
+            throw new IllegalArgumentException("maxOutputChars must not be negative");
+        }
+        this.maxOutputChars = maxOutputChars;
+    }
+
+    Map<String, String> getEnvironment() {
+        return environment;
+    }
+
     void setProcessFactoryBuilder(GMProcessFactory.Builder builder) {
         this.builder = Objects.requireNonNull(builder, "builder");
-        this.gmFactory = builder.buildFactory(gmFactory.getGMPath());
+        this.gmFactory = builder.buildFactory(gmFactory.getGMPath(), environment);
     }
 
     ReaderWriterProcess createProcess() throws GMServiceException {
@@ -169,11 +237,11 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
 
     private static final class Factory extends BasePooledObjectFactory<PooledGMConnection> {
 
-        private GMConnectionPool pool;
+        private @Nullable GMConnectionPool pool;
 
         @Override
         public PooledGMConnection create() throws GMServiceException {
-            return new PooledGMConnection(pool);
+            return new PooledGMConnection(Objects.requireNonNull(pool, "pool"));
         }
 
         @Override

@@ -20,8 +20,10 @@ import org.gm4java.engine.GMServiceException;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.LongSupplier;
 
 /**
  * Implementation of {@link org.gm4java.engine.GMConnection} that is used by {@link PooledGMService}.
@@ -30,12 +32,20 @@ import java.util.Objects;
  */
 class PooledGMConnection extends BasicGMConnection {
     private final GMConnectionPool pool;
+    private final LongSupplier clockNanos;
+    private final long createdNanos;
     private int count;
     private @Nullable Throwable exception;
 
     PooledGMConnection(GMConnectionPool pool) throws GMServiceException {
-        super(Objects.requireNonNull(pool, "pool").createProcess(), pool.getCommandTimeout());
+        this(pool, System::nanoTime);
+    }
+
+    PooledGMConnection(GMConnectionPool pool, LongSupplier clockNanos) throws GMServiceException {
+        super(Objects.requireNonNull(pool, "pool").createProcess(), pool.getCommandTimeout(), pool.getMaxOutputChars());
         this.pool = pool;
+        this.clockNanos = Objects.requireNonNull(clockNanos, "clockNanos");
+        this.createdNanos = clockNanos.getAsLong();
     }
 
     @Override
@@ -73,7 +83,10 @@ class PooledGMConnection extends BasicGMConnection {
             return false;
         }
         int limit = pool.getEvictAfterNumberOfUse();
-        return limit <= 0 || count <= limit;
+        if (limit > 0 && count > limit) {
+            return false;
+        }
+        return !isExpired();
     }
 
     void ensureHealthy() throws GMServiceException {
@@ -88,5 +101,17 @@ class PooledGMConnection extends BasicGMConnection {
             throw new GMServiceException(String.format(
                     "Instance is stale, executed %d commands which exceeded the %d limit.", count, limit));
         }
+        if (isExpired()) {
+            throw new GMServiceException(
+                    "Instance exceeded maximum connection lifetime of " + pool.getMaxConnectionLifetime() + ".");
+        }
+    }
+
+    private boolean isExpired() {
+        Duration maxLifetime = pool.getMaxConnectionLifetime();
+        if (maxLifetime == null || maxLifetime.isZero() || maxLifetime.isNegative()) {
+            return false;
+        }
+        return clockNanos.getAsLong() - createdNanos >= maxLifetime.toNanos();
     }
 }

@@ -248,6 +248,12 @@ class GMOperationTest {
     }
 
     @Test
+    void drawText_escapesSingleQuotesAndBackslashes() {
+        sut.drawText("it's a \\test", 1, 2);
+        assertThat(sut.getCmdArgs()).containsExactly("-draw", "text 1 2 'it\\'s a \\\\test'");
+    }
+
+    @Test
     void addImage_throwsException_whenFileOrPathIsNull() {
         assertThatThrownBy(() -> sut.addImage((File) null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> sut.addImage((Path) null)).isInstanceOf(IllegalArgumentException.class);
