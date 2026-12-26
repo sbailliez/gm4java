@@ -22,9 +22,9 @@ import java.util.Objects;
  * Typed metadata returned by {@link GMClient#identify} operations.
  *
  * @param width
- *            image width in pixels
+ *            raw image width in pixels
  * @param height
- *            image height in pixels
+ *            raw image height in pixels
  * @param format
  *            parsed {@link ImageFormat}
  * @param rawFormat
@@ -33,6 +33,8 @@ import java.util.Objects;
  *            number of frames/scenes in the image
  * @param imageClass
  *            GraphicsMagick image class description (for example {@code "DirectClassRGB"} or {@code "Grayscale"})
+ * @param orientation
+ *            EXIF orientation (or {@link ImageOrientation#UNDEFINED} if absent)
  */
 public record ImageMetadata(
         int width,
@@ -40,16 +42,19 @@ public record ImageMetadata(
         ImageFormat format,
         String rawFormat,
         int frames,
-        String imageClass) {
+        String imageClass,
+        ImageOrientation orientation) {
 
-    static final String IDENTIFY_FORMAT = "%w\n%h\n%m\n%n\n%r\n";
+    static final String IDENTIFY_FORMAT = "%w\n%h\n%m\n%n\n%r\nORIENT=%[EXIF:Orientation]\n";
 
+    private static final String ORIENT_PREFIX = "ORIENT=";
     private static final int EXPECTED_LINES = 5;
     private static final int IDX_WIDTH = 0;
     private static final int IDX_HEIGHT = 1;
     private static final int IDX_FORMAT = 2;
     private static final int IDX_FRAMES = 3;
     private static final int IDX_CLASS = 4;
+    private static final int IDX_ORIENT = 5;
 
     /**
      * Validates non-negative dimensions/frames and non-null fields.
@@ -61,6 +66,33 @@ public record ImageMetadata(
         Objects.requireNonNull(format, "format");
         Objects.requireNonNull(rawFormat, "rawFormat");
         Objects.requireNonNull(imageClass, "imageClass");
+        Objects.requireNonNull(orientation, "orientation");
+    }
+
+    /**
+     * Convenience constructor defaulting {@code orientation} to {@link ImageOrientation#UNDEFINED}.
+     *
+     * @param width
+     *            raw image width in pixels
+     * @param height
+     *            raw image height in pixels
+     * @param format
+     *            parsed {@link ImageFormat}
+     * @param rawFormat
+     *            raw format string
+     * @param frames
+     *            frame count
+     * @param imageClass
+     *            image class description
+     */
+    public ImageMetadata(
+            int width,
+            int height,
+            ImageFormat format,
+            String rawFormat,
+            int frames,
+            String imageClass) {
+        this(width, height, format, rawFormat, frames, imageClass, ImageOrientation.UNDEFINED);
     }
 
     /**
@@ -70,6 +102,24 @@ public record ImageMetadata(
      */
     public boolean isAnimated() {
         return frames > 1;
+    }
+
+    /**
+     * Returns the display width after applying EXIF {@link #orientation()}.
+     *
+     * @return oriented width in pixels
+     */
+    public int orientedWidth() {
+        return orientation.swapsDimensions() ? height : width;
+    }
+
+    /**
+     * Returns the display height after applying EXIF {@link #orientation()}.
+     *
+     * @return oriented height in pixels
+     */
+    public int orientedHeight() {
+        return orientation.swapsDimensions() ? width : height;
     }
 
     static ImageMetadata parse(String output) {
@@ -87,6 +137,11 @@ public record ImageMetadata(
         String rawFormat = lines.get(IDX_FORMAT);
         int frames = Integer.parseInt(lines.get(IDX_FRAMES));
         String imageClass = lines.get(IDX_CLASS);
-        return new ImageMetadata(width, height, ImageFormat.fromGmName(rawFormat), rawFormat, frames, imageClass);
+        ImageOrientation orientation = ImageOrientation.UNDEFINED;
+        if (lines.size() > IDX_ORIENT && lines.get(IDX_ORIENT).startsWith(ORIENT_PREFIX)) {
+            orientation = ImageOrientation.fromExifValue(lines.get(IDX_ORIENT).substring(ORIENT_PREFIX.length()));
+        }
+        return new ImageMetadata(
+                width, height, ImageFormat.fromGmName(rawFormat), rawFormat, frames, imageClass, orientation);
     }
 }

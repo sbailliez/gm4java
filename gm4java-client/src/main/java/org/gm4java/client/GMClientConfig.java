@@ -53,6 +53,7 @@ public final class GMClientConfig {
     private final long maxStreamingOutputBytes;
     private final boolean sniffInputs;
     private final boolean asyncReplacement;
+    private final ClientExecutionListener executionListener;
     private final Map<String, String> environment;
 
     private GMClientConfig(Builder builder) {
@@ -69,6 +70,7 @@ public final class GMClientConfig {
         this.maxStreamingOutputBytes = builder.maxStreamingOutputBytes;
         this.sniffInputs = builder.sniffInputs;
         this.asyncReplacement = builder.asyncReplacement;
+        this.executionListener = builder.executionListener;
         this.environment = Map.copyOf(builder.environment);
     }
 
@@ -142,6 +144,10 @@ public final class GMClientConfig {
         return asyncReplacement;
     }
 
+    public ClientExecutionListener executionListener() {
+        return executionListener;
+    }
+
     public Map<String, String> environment() {
         return environment;
     }
@@ -164,6 +170,7 @@ public final class GMClientConfig {
         private long maxStreamingOutputBytes = DEFAULT_MAX_STREAMING_OUTPUT_BYTES;
         private boolean sniffInputs = true;
         private boolean asyncReplacement = true;
+        private ClientExecutionListener executionListener = ClientExecutionListener.NOOP;
         private final Map<String, String> environment = new LinkedHashMap<>();
 
         private Builder() {
@@ -255,6 +262,11 @@ public final class GMClientConfig {
 
         public Builder asyncReplacement(boolean asyncReplacement) {
             this.asyncReplacement = asyncReplacement;
+            return this;
+        }
+
+        public Builder executionListener(ClientExecutionListener executionListener) {
+            this.executionListener = Objects.requireNonNull(executionListener, "executionListener");
             return this;
         }
 

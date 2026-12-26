@@ -33,11 +33,28 @@ import java.util.List;
 /**
  * Integration tests exercising {@link GMClient} against a real GraphicsMagick ({@code gm}) binary.
  */
-@EnabledIf("org.gm4java.engine.support.GMIntegrationTest#isGraphicsMagickAvailable")
+@EnabledIf("isGraphicsMagickAvailable")
 class GMClientIntegrationTest {
 
     @TempDir
     Path tempDir;
+
+    static boolean isGraphicsMagickAvailable() {
+        String gm = GMClient.findExecutable().map(Path::toString).orElse("gm");
+        try {
+            Process process = new ProcessBuilder(gm, "version")
+                    .redirectErrorStream(true)
+                    .start();
+            try {
+                boolean finished = process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                return finished && process.exitValue() == 0;
+            } finally {
+                process.destroyForcibly();
+            }
+        } catch (Exception e) {
+            return false;
+        }
+    }
 
     private Path copySampleImage() throws IOException {
         Path target = tempDir.resolve("sample.png");
@@ -59,11 +76,14 @@ class GMClientIntegrationTest {
         Path fakeSvg = tempDir.resolve("disguised.jpg");
         Files.writeString(fakeSvg, "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
 
+        List<ClientExecutionListener.ExecutionEvent> events =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
         GMClientConfig config = GMClientConfig.builder()
                 .fastLaneWorkers(2)
                 .slowLaneWorkers(2)
                 .maxWorkerRssBytes(512L * 1024L * 1024L)
                 .memoryLimit("128MiB")
+                .executionListener(events::add)
                 .build();
 
         try (GMClient client = GMClient.create(config)) {
@@ -131,6 +151,41 @@ class GMClientIntegrationTest {
             assertThat(client.identify(pipeLarge).orElseThrow().height()).isEqualTo(100);
             assertThat(client.identify(pipeMed).orElseThrow().height()).isEqualTo(50);
             assertThat(client.identify(pipeThumb).orElseThrow().height()).isEqualTo(25);
+
+            // Fluent client-bound pipeline shortcut
+            Path fluentOut1 = tempDir.resolve("fluent1.jpg");
+            Path fluentOut2 = tempDir.resolve("fluent2.png");
+            List<Path> fluentOutputs = client.pipeline(singleOut)
+                    .resize(40, 60).write(ImageFormat.JPEG, fluentOut1)
+                    .resize(20, 30).write(ImageFormat.PNG, fluentOut2)
+                    .execute()
+                    .orElseThrow();
+            assertThat(fluentOutputs).containsExactly(fluentOut1, fluentOut2);
+            assertThat(fluentOut1).exists();
+            assertThat(fluentOut2).exists();
+
+            // Real JPEG with EXIF Orientation=6 (RightTop) swaps orientedWidth/orientedHeight
+            Path exifJpeg = writeExifRotatedJpeg(singleOut, tempDir.resolve("exif6.jpg"));
+            ImageMetadata exifMeta = client.identify(exifJpeg).orElseThrow();
+            assertThat(exifMeta.orientation()).isEqualTo(ImageOrientation.RIGHT_TOP);
+            assertThat(exifMeta.orientedWidth()).isEqualTo(exifMeta.height());
+            assertThat(exifMeta.orientedHeight()).isEqualTo(exifMeta.width());
+
+            // Execution listener captured FAST, SLOW, and STREAMING lanes
+            assertThat(events).extracting(ClientExecutionListener.ExecutionEvent::lane)
+                    .contains(
+                            ClientExecutionListener.Lane.FAST,
+                            ClientExecutionListener.Lane.SLOW,
+                            ClientExecutionListener.Lane.STREAMING);
+
+            // Throwing listener never disrupts execution
+            try (GMClient noisy = GMClient.create(GMClientConfig.builder()
+                    .executionListener(event -> {
+                        throw new IllegalStateException("listener boom");
+                    })
+                    .build())) {
+                assertThat(noisy.identify(sample).orElseThrow().width()).isEqualTo(300);
+            }
 
             // Raw fast/slow lanes and timeout handling
             assertThat(client.executeFast(List.of("identify", "-format", "FAST", "xc:white"), Duration.ofSeconds(5))
@@ -266,5 +321,33 @@ class GMClientIntegrationTest {
                     List.of("identify", "-format", "a\"b", "xc:white"), Duration.ofSeconds(5)).orElseThrow())
                     .isEqualTo("a\"b");
         }
+    }
+
+    private static Path writeExifRotatedJpeg(Path sourceJpeg, Path targetJpeg) throws IOException {
+        byte[] raw = Files.readAllBytes(sourceJpeg);
+        // Minimal little-endian TIFF EXIF header with tag 0x0112 (Orientation) = 6 (RightTop)
+        java.nio.ByteBuffer exif = java.nio.ByteBuffer.allocate(36).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        exif.put(new byte[] { 'E', 'x', 'i', 'f', 0, 0, 'I', 'I' });
+        exif.putShort((short) 42);
+        exif.putInt(8);
+        exif.putShort((short) 1);
+        exif.putShort((short) 0x0112);
+        exif.putShort((short) 3);
+        exif.putInt(1);
+        exif.putInt(6);
+        exif.putInt(0);
+        byte[] payload = exif.array();
+        int app1Len = payload.length + 2;
+        byte[] out = new byte[raw.length + 2 + app1Len];
+        out[0] = raw[0];
+        out[1] = raw[1];
+        out[2] = (byte) 0xFF;
+        out[3] = (byte) 0xE1;
+        out[4] = (byte) ((app1Len >>> 8) & 0xFF);
+        out[5] = (byte) (app1Len & 0xFF);
+        System.arraycopy(payload, 0, out, 6, payload.length);
+        System.arraycopy(raw, 2, out, 6 + payload.length, raw.length - 2);
+        Files.write(targetJpeg, out);
+        return targetJpeg;
     }
 }

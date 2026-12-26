@@ -6,6 +6,13 @@ GraphicsMagick interactive (`gm batch`) mode Java integration.
 
 This repository is a modernized fork of [sharneng/gm4java](https://github.com/sharneng/gm4java), originally created by Kenneth Xu. For background on the original design, see the blog post [Integrate Java and GraphicsMagick](http://kennethxu.blogspot.com/2013/03/integrate-java-and-graphicsmagick.html).
 
+## Modules
+
+This repository publishes two Maven artifacts under `com.sharneng:gm4java-parent`:
+
+- **`com.sharneng:gm4java-client`** (`gm4java-client/`) — Standalone **zero-runtime-dependency** Java 25 GraphicsMagick client (only `org.jspecify:jspecify` compile annotations; uses JDK `System.Logger`, no `commons-pool2`, no `slf4j-api`, no `im4java`).
+- **`com.sharneng:gm4java`** (`gm4java/`) — Exact backward-compatible artifact preserving `org.gm4java.engine.*`, `org.gm4java.engine.support.*` (Apache Commons Pool 2), and optional (`provided`) `org.gm4java.im4java.*`.
+
 ## What's New in 2.0 (Modernization)
 
 - **Java 25 & Modern Dependencies**: Targets Java 25 LTS (`maven.compiler.release=25`), replaces EOL Commons Pool 1.6 with Apache Commons Pool 2 (`2.13.1`), updates SLF4J (`2.0.20`), adds `Automatic-Module-Name: org.gm4java`, and migrates tests to JUnit Jupiter 6, Mockito 5 (removing PowerMock), and AssertJ.
@@ -76,15 +83,17 @@ try (SimpleGMService service = new SimpleGMService()) {
 }
 ```
 
-### Modern Client API (`org.gm4java.client`)
+### Modern Client API (`com.sharneng:gm4java-client` / `org.gm4java.client`)
 
-For new Java 25 code, `org.gm4java.client` provides a standalone API with zero dependency on `commons-pool2` or `im4java`:
+For new Java 25 code, depend directly on `com.sharneng:gm4java-client` — zero third-party runtime dependencies (`commons-pool2`, `slf4j-api`, and `im4java` are not pulled in):
 
-- **RSS-aware bulkhead worker pool**: separate fast lane (`identify`) and slow lane (transforms), `maxWorkerRssBytes` recycling (reading `/proc/<pid>/status` on Linux, `ps` fallback on macOS), use-count/lifetime recycling, and async virtual-thread warm-up.
-- **Single-decode multi-output pipelines (`GMPipeline`)**: decodes the source once and emits multiple variants via `-write` (3–5× faster variant generation).
-- **Zero-temp-file streaming pipes**: `byte[]` and `InputStream`/`OutputStream` overloads run `gm ... -` with virtual-thread stdin/stderr pumping.
-- **Magic-byte pre-sniffer (`ImageSniffer`)**: rejects disguised SVG/PDF/PostScript/HTML/XML/MVG payloads before invoking `gm`, auto-prefixes `format:/path`, defaults single-frame ops to `[0]`, and injects `-size 2Wx2H` shrink-on-load hints for JPEG downscales.
-- **Immutable recipes (`GMRecipe`), typed `ImageMetadata`, and sealed `GMResult`**: thread-safe reusable recipes and exhaustive Java 25 pattern matching (`Ok`, `InvalidImage`, `TimedOut`, `ResourceLimitExceeded`, `Failed`).
+- **RSS-aware bulkhead worker pool**: separate fast lane (`identify`) and slow lane (transforms), `maxWorkerRssBytes` recycling (reading `/proc/<pid>/status` on Linux, `ps` fallback on macOS), use-count/lifetime recycling, and permit-bounded async virtual-thread warm-up.
+- **Single-decode multi-output pipelines (`GMPipeline` / `client.pipeline(source)...execute()`)**: decodes the source once and emits multiple variants via `-write` (3–5× faster variant generation).
+- **Zero-temp-file streaming pipes**: `byte[]` and `InputStream`/`OutputStream` overloads run `gm ... -` with virtual-thread stdin/stderr pumping and bounded stdout/stderr buffers.
+- **Magic-byte pre-sniffer (`ImageSniffer`)**: rejects disguised SVG/PDF/PostScript/HTML/XML/MVG payloads before invoking `gm`, auto-prefixes `format:/path`, defaults single-frame ops to `[0]`, and injects `-size` shrink-on-load hints for JPEG downscales (both `resize(w, h)` and single-dimension `resizeWidth`/`resizeHeight`).
+- **EXIF orientation & typed metadata**: `ImageMetadata` parses `width`, `height`, `format`, `rawFormat`, `frames`, `imageClass`, `orientation` (`ImageOrientation`), `isAnimated()`, `orientedWidth()`, and `orientedHeight()`.
+- **Telemetry & executable discovery**: `ClientExecutionListener` callbacks on `FAST`, `SLOW`, and `STREAMING` lanes, plus zero-process `GMClient.findExecutable(...)`.
+- **Immutable recipes (`GMRecipe`) & sealed `GMResult`**: thread-safe reusable recipes and exhaustive Java 25 pattern matching (`Ok`, `InvalidImage`, `TimedOut`, `ResourceLimitExceeded`, `Failed`).
 
 ```java
 GMClientConfig clientConfig = GMClientConfig.builder()
@@ -92,6 +101,7 @@ GMClientConfig clientConfig = GMClientConfig.builder()
         .slowLaneWorkers(4)
         .maxWorkerRssBytes(256L * 1024 * 1024)
         .memoryLimit("256MiB")
+        .executionListener(event -> System.out.println(event.lane() + " " + event.operation() + " " + event.duration()))
         .build();
 
 GMRecipe thumb = GMRecipe.builder()
@@ -104,15 +114,16 @@ GMRecipe thumb = GMRecipe.builder()
 
 try (GMClient client = GMClient.create(clientConfig)) {
     ImageMetadata meta = client.identify(source).orElseThrow();
+    int displayWidth = meta.orientedWidth();
     byte[] thumbBytes = client.transform(sourceBytes, thumb).orElseThrow();
 
-    GMPipeline pipeline = GMPipeline.from(source)
+    client.pipeline(source)
             .autoOrient().strip()
             .resize(1600, 1600).write(ImageFormat.JPEG, large)
             .resize(800, 800).write(ImageFormat.WEBP, medium)
             .resize(300, 300).write(ImageFormat.WEBP, small)
-            .build();
-    client.execute(pipeline).orElseThrow();
+            .execute()
+            .orElseThrow();
 
     ClientStats stats = client.stats();
 }
@@ -139,6 +150,8 @@ mvn test -Psoak -Dgroups=soak
 # Run the full build including soak & leak tests
 mvn verify -Psoak
 ```
+
+A scheduled weekly (and manually triggerable) GitHub Actions workflow ([`.github/workflows/soak.yml`](.github/workflows/soak.yml)) runs `mvn -B verify -Psoak`.
 
 ## Detailed Feature Reference
 

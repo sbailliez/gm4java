@@ -15,8 +15,6 @@
  */
 package org.gm4java.client;
 
-import org.gm4java.engine.GMService;
-
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -31,6 +29,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,11 +61,13 @@ public final class GMClient implements AutoCloseable {
     private final BulkheadPool fastLane;
     private final BulkheadPool slowLane;
     private final StreamingExecutor streaming;
+    private final ClientExecutionListener executionListener;
 
     private GMClient(GMClientConfig config, String effectiveGmPath, String version, boolean safeMode) {
         this.config = config;
         this.effectiveGmPath = effectiveGmPath;
         this.version = version;
+        this.executionListener = config.executionListener();
         BulkheadPool.WorkerFactory factory = () ->
                 BatchWorker.start(effectiveGmPath, safeMode, config.environment(), config.maxOutputChars());
         this.fastLane = new BulkheadPool(
@@ -99,6 +100,52 @@ public final class GMClient implements AutoCloseable {
         Objects.requireNonNull(config, "config");
         DetectedGm detected = detectGraphicsMagick(config);
         return new GMClient(config, detected.path(), detected.version(), detected.safeMode());
+    }
+
+    /**
+     * Locates the GraphicsMagick ({@code gm}) executable without spawning a subprocess.
+     *
+     * @return the resolved executable path, or {@link Optional#empty()} if not found
+     */
+    public static Optional<Path> findExecutable() {
+        return ExecutableLocator.findExecutable(List.of());
+    }
+
+    /**
+     * Locates the GraphicsMagick ({@code gm}) executable without spawning a subprocess, checking
+     * {@code extraCandidates} first before falling back to {@code PATH} and standard Unix directories.
+     *
+     * @param extraCandidates
+     *            additional candidate paths, directories, or executable names
+     * @return the resolved executable path, or {@link Optional#empty()} if not found
+     */
+    public static Optional<Path> findExecutable(String... extraCandidates) {
+        Objects.requireNonNull(extraCandidates, "extraCandidates");
+        return ExecutableLocator.findExecutable(Arrays.asList(extraCandidates));
+    }
+
+    /**
+     * Locates the GraphicsMagick ({@code gm}) executable without spawning a subprocess, checking
+     * {@code extraCandidates} first before falling back to {@code PATH} and standard Unix directories.
+     *
+     * @param extraCandidates
+     *            additional candidate paths, directories, or executable names
+     * @return the resolved executable path, or {@link Optional#empty()} if not found
+     */
+    public static Optional<Path> findExecutable(List<String> extraCandidates) {
+        return ExecutableLocator.findExecutable(extraCandidates);
+    }
+
+    /**
+     * Starts a fluent single-decode multi-output pipeline bound to this client so callers can finish with
+     * {@link GMPipeline.Builder#execute()}.
+     *
+     * @param source
+     *            source image path
+     * @return a client-bound pipeline builder
+     */
+    public GMPipeline.Builder pipeline(Path source) {
+        return GMPipeline.forClient(this, source);
     }
 
     /**
@@ -156,20 +203,23 @@ public final class GMClient implements AutoCloseable {
      */
     public GMResult<ImageMetadata> identify(Path path) {
         Objects.requireNonNull(path, "path");
-        ImageFormat sniffed = ImageFormat.UNKNOWN;
-        if (config.sniffInputs()) {
-            try {
-                sniffed = ImageSniffer.sniff(path);
-            } catch (IOException e) {
-                return new GMResult.InvalidImage<>("Unable to read image file: " + path, e);
+        return observe(ClientExecutionListener.Lane.FAST, "identify", () -> {
+            ImageFormat sniffed = ImageFormat.UNKNOWN;
+            if (config.sniffInputs()) {
+                try {
+                    sniffed = ImageSniffer.sniff(path);
+                } catch (IOException e) {
+                    return new GMResult.InvalidImage<>("Unable to read image file: " + path, e);
+                }
+                if (!sniffed.isSafeRaster()) {
+                    return new GMResult.InvalidImage<>(
+                            "Rejected unsupported or unsafe image format: " + sniffed, null);
+                }
             }
-            if (!sniffed.isSafeRaster()) {
-                return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed, null);
-            }
-        }
-        String inputArg = GMRecipe.formatInputArg(sniffed, path.toString(), false);
-        List<String> cmd = List.of("identify", "-ping", "-format", ImageMetadata.IDENTIFY_FORMAT, inputArg);
-        return parseMetadata(fastLane.execute(cmd, config.fastLaneTimeout()));
+            String inputArg = GMRecipe.formatInputArg(sniffed, path.toString(), false);
+            List<String> cmd = List.of("identify", "-ping", "-format", ImageMetadata.IDENTIFY_FORMAT, inputArg);
+            return parseMetadata(fastLane.execute(cmd, config.fastLaneTimeout()));
+        });
     }
 
     /**
@@ -193,25 +243,27 @@ public final class GMClient implements AutoCloseable {
      */
     public GMResult<ImageMetadata> identify(InputStream input) {
         Objects.requireNonNull(input, "input");
-        SniffedStream sniffed;
-        try {
-            sniffed = sniffAndReplay(input);
-        } catch (IOException e) {
-            return new GMResult.InvalidImage<>("Unable to read image stream", e);
-        }
-        if (config.sniffInputs() && !sniffed.format().isSafeRaster()) {
-            return new GMResult.InvalidImage<>(
-                    "Rejected unsupported or unsafe image format: " + sniffed.format(), null);
-        }
-        String inSpec = sniffed.format().gmPrefix().map(p -> p + ":-").orElse("-");
-        List<String> cmd = List.of("identify", "-ping", "-format", ImageMetadata.IDENTIFY_FORMAT, inSpec);
-        GMResult<byte[]> raw = streaming.executeToBytes(cmd, sniffed.replay(), config.fastLaneTimeout());
-        return parseMetadata(switch (raw) {
-            case GMResult.Ok<byte[]>(byte[] bytes) -> new GMResult.Ok<>(new String(bytes, StandardCharsets.UTF_8));
-            case GMResult.InvalidImage<byte[]>(String m, Throwable c) -> new GMResult.InvalidImage<>(m, c);
-            case GMResult.TimedOut<byte[]>(Duration t, String m) -> new GMResult.TimedOut<>(t, m);
-            case GMResult.ResourceLimitExceeded<byte[]>(String m) -> new GMResult.ResourceLimitExceeded<>(m);
-            case GMResult.Failed<byte[]>(String m, Throwable c) -> new GMResult.Failed<>(m, c);
+        return observe(ClientExecutionListener.Lane.STREAMING, "identify", () -> {
+            SniffedStream sniffed;
+            try {
+                sniffed = sniffAndReplay(input);
+            } catch (IOException e) {
+                return new GMResult.InvalidImage<>("Unable to read image stream", e);
+            }
+            if (config.sniffInputs() && !sniffed.format().isSafeRaster()) {
+                return new GMResult.InvalidImage<>(
+                        "Rejected unsupported or unsafe image format: " + sniffed.format(), null);
+            }
+            String inSpec = sniffed.format().gmPrefix().map(p -> p + ":-").orElse("-");
+            List<String> cmd = List.of("identify", "-ping", "-format", ImageMetadata.IDENTIFY_FORMAT, inSpec);
+            GMResult<byte[]> raw = streaming.executeToBytes(cmd, sniffed.replay(), config.fastLaneTimeout());
+            return parseMetadata(switch (raw) {
+                case GMResult.Ok<byte[]>(byte[] bytes) -> new GMResult.Ok<>(new String(bytes, StandardCharsets.UTF_8));
+                case GMResult.InvalidImage<byte[]>(String m, Throwable c) -> new GMResult.InvalidImage<>(m, c);
+                case GMResult.TimedOut<byte[]>(Duration t, String m) -> new GMResult.TimedOut<>(t, m);
+                case GMResult.ResourceLimitExceeded<byte[]>(String m) -> new GMResult.ResourceLimitExceeded<>(m);
+                case GMResult.Failed<byte[]>(String m, Throwable c) -> new GMResult.Failed<>(m, c);
+            });
         });
     }
 
@@ -230,24 +282,27 @@ public final class GMClient implements AutoCloseable {
         Objects.requireNonNull(input, "input");
         Objects.requireNonNull(output, "output");
         Objects.requireNonNull(recipe, "recipe");
-        ImageFormat sniffed = ImageFormat.UNKNOWN;
-        if (config.sniffInputs()) {
-            try {
-                sniffed = ImageSniffer.sniff(input);
-            } catch (IOException e) {
-                return new GMResult.InvalidImage<>("Unable to read image file: " + input, e);
+        return observe(ClientExecutionListener.Lane.SLOW, "transform", () -> {
+            ImageFormat sniffed = ImageFormat.UNKNOWN;
+            if (config.sniffInputs()) {
+                try {
+                    sniffed = ImageSniffer.sniff(input);
+                } catch (IOException e) {
+                    return new GMResult.InvalidImage<>("Unable to read image file: " + input, e);
+                }
+                if (!sniffed.isSafeRaster()) {
+                    return new GMResult.InvalidImage<>(
+                            "Rejected unsupported or unsafe image format: " + sniffed, null);
+                }
             }
-            if (!sniffed.isSafeRaster()) {
-                return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed, null);
-            }
-        }
-        List<String> cmd = buildRecipeCommand(
-                sniffed,
-                GMRecipe.formatInputArg(sniffed, input.toString(), recipe.singleFrameOnly()),
-                GMRecipe.formatOutputArg(recipe.outputFormat().orElse(null), output.toString()),
-                recipe);
-        Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
-        return mapOk(slowLane.execute(cmd, timeout), output);
+            List<String> cmd = buildRecipeCommand(
+                    sniffed,
+                    GMRecipe.formatInputArg(sniffed, input.toString(), recipe.singleFrameOnly()),
+                    GMRecipe.formatOutputArg(recipe.outputFormat().orElse(null), output.toString()),
+                    recipe);
+            Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
+            return mapOk(slowLane.execute(cmd, timeout), output);
+        });
     }
 
     /**
@@ -262,25 +317,28 @@ public final class GMClient implements AutoCloseable {
     public GMResult<byte[]> transform(byte[] input, GMRecipe recipe) {
         Objects.requireNonNull(input, "input");
         Objects.requireNonNull(recipe, "recipe");
-        SniffedStream sniffed;
-        try {
-            sniffed = sniffAndReplay(new ByteArrayInputStream(input));
-        } catch (IOException e) {
-            return new GMResult.InvalidImage<>("Unable to read image bytes", e);
-        }
-        if (config.sniffInputs() && !sniffed.format().isSafeRaster()) {
-            return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed.format(), null);
-        }
-        ImageFormat outFormat = recipe.outputFormat()
-                .orElse(sniffed.format().isSafeRaster() ? sniffed.format() : null);
-        if (outFormat == null) {
-            return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
-        }
-        String inSpec = GMRecipe.formatInputArg(sniffed.format(), "-", recipe.singleFrameOnly());
-        String outSpec = GMRecipe.formatOutputArg(outFormat, "-");
-        List<String> cmd = buildRecipeCommand(sniffed.format(), inSpec, outSpec, recipe);
-        Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
-        return streaming.executeToBytes(cmd, sniffed.replay(), timeout);
+        return observe(ClientExecutionListener.Lane.STREAMING, "transform", () -> {
+            SniffedStream sniffed;
+            try {
+                sniffed = sniffAndReplay(new ByteArrayInputStream(input));
+            } catch (IOException e) {
+                return new GMResult.InvalidImage<>("Unable to read image bytes", e);
+            }
+            if (config.sniffInputs() && !sniffed.format().isSafeRaster()) {
+                return new GMResult.InvalidImage<>(
+                        "Rejected unsupported or unsafe image format: " + sniffed.format(), null);
+            }
+            ImageFormat outFormat = recipe.outputFormat()
+                    .orElse(sniffed.format().isSafeRaster() ? sniffed.format() : null);
+            if (outFormat == null) {
+                return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
+            }
+            String inSpec = GMRecipe.formatInputArg(sniffed.format(), "-", recipe.singleFrameOnly());
+            String outSpec = GMRecipe.formatOutputArg(outFormat, "-");
+            List<String> cmd = buildRecipeCommand(sniffed.format(), inSpec, outSpec, recipe);
+            Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
+            return streaming.executeToBytes(cmd, sniffed.replay(), timeout);
+        });
     }
 
     /**
@@ -298,25 +356,28 @@ public final class GMClient implements AutoCloseable {
         Objects.requireNonNull(input, "input");
         Objects.requireNonNull(output, "output");
         Objects.requireNonNull(recipe, "recipe");
-        SniffedStream sniffed;
-        try {
-            sniffed = sniffAndReplay(input);
-        } catch (IOException e) {
-            return new GMResult.InvalidImage<>("Unable to read image stream", e);
-        }
-        if (config.sniffInputs() && !sniffed.format().isSafeRaster()) {
-            return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed.format(), null);
-        }
-        ImageFormat outFormat = recipe.outputFormat()
-                .orElse(sniffed.format().isSafeRaster() ? sniffed.format() : null);
-        if (outFormat == null) {
-            return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
-        }
-        String inSpec = GMRecipe.formatInputArg(sniffed.format(), "-", recipe.singleFrameOnly());
-        String outSpec = GMRecipe.formatOutputArg(outFormat, "-");
-        List<String> cmd = buildRecipeCommand(sniffed.format(), inSpec, outSpec, recipe);
-        Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
-        return streaming.executeToStream(cmd, sniffed.replay(), output, timeout);
+        return observe(ClientExecutionListener.Lane.STREAMING, "transform", () -> {
+            SniffedStream sniffed;
+            try {
+                sniffed = sniffAndReplay(input);
+            } catch (IOException e) {
+                return new GMResult.InvalidImage<>("Unable to read image stream", e);
+            }
+            if (config.sniffInputs() && !sniffed.format().isSafeRaster()) {
+                return new GMResult.InvalidImage<>(
+                        "Rejected unsupported or unsafe image format: " + sniffed.format(), null);
+            }
+            ImageFormat outFormat = recipe.outputFormat()
+                    .orElse(sniffed.format().isSafeRaster() ? sniffed.format() : null);
+            if (outFormat == null) {
+                return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
+            }
+            String inSpec = GMRecipe.formatInputArg(sniffed.format(), "-", recipe.singleFrameOnly());
+            String outSpec = GMRecipe.formatOutputArg(outFormat, "-");
+            List<String> cmd = buildRecipeCommand(sniffed.format(), inSpec, outSpec, recipe);
+            Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
+            return streaming.executeToStream(cmd, sniffed.replay(), output, timeout);
+        });
     }
 
     /**
@@ -328,20 +389,23 @@ public final class GMClient implements AutoCloseable {
      */
     public GMResult<List<Path>> execute(GMPipeline pipeline) {
         Objects.requireNonNull(pipeline, "pipeline");
-        ImageFormat sniffed = ImageFormat.UNKNOWN;
-        if (config.sniffInputs()) {
-            try {
-                sniffed = ImageSniffer.sniff(pipeline.source());
-            } catch (IOException e) {
-                return new GMResult.InvalidImage<>("Unable to read image file: " + pipeline.source(), e);
+        return observe(ClientExecutionListener.Lane.SLOW, "pipeline", () -> {
+            ImageFormat sniffed = ImageFormat.UNKNOWN;
+            if (config.sniffInputs()) {
+                try {
+                    sniffed = ImageSniffer.sniff(pipeline.source());
+                } catch (IOException e) {
+                    return new GMResult.InvalidImage<>("Unable to read image file: " + pipeline.source(), e);
+                }
+                if (!sniffed.isSafeRaster()) {
+                    return new GMResult.InvalidImage<>(
+                            "Rejected unsupported or unsafe image format: " + sniffed, null);
+                }
             }
-            if (!sniffed.isSafeRaster()) {
-                return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed, null);
-            }
-        }
-        List<String> cmd = pipeline.toCommandList(sniffed);
-        Duration timeout = pipeline.timeout().orElse(config.slowLaneTimeout());
-        return mapOk(slowLane.execute(cmd, timeout), pipeline.outputs());
+            List<String> cmd = pipeline.toCommandList(sniffed);
+            Duration timeout = pipeline.timeout().orElse(config.slowLaneTimeout());
+            return mapOk(slowLane.execute(cmd, timeout), pipeline.outputs());
+        });
     }
 
     /**
@@ -354,7 +418,8 @@ public final class GMClient implements AutoCloseable {
      * @return command stdout wrapped in {@link GMResult}
      */
     public GMResult<String> executeFast(List<String> command, Duration timeout) {
-        return fastLane.execute(command, timeout);
+        String op = command.isEmpty() ? "" : command.getFirst();
+        return observe(ClientExecutionListener.Lane.FAST, op, () -> fastLane.execute(command, timeout));
     }
 
     /**
@@ -367,7 +432,28 @@ public final class GMClient implements AutoCloseable {
      * @return command stdout wrapped in {@link GMResult}
      */
     public GMResult<String> executeSlow(List<String> command, Duration timeout) {
-        return slowLane.execute(command, timeout);
+        String op = command.isEmpty() ? "" : command.getFirst();
+        return observe(ClientExecutionListener.Lane.SLOW, op, () -> slowLane.execute(command, timeout));
+    }
+
+    private <T> GMResult<T> observe(
+            ClientExecutionListener.Lane lane,
+            String operation,
+            Supplier<GMResult<T>> action) {
+        if (ClientExecutionListener.NOOP.equals(executionListener)) {
+            return action.get();
+        }
+        long start = System.nanoTime();
+        GMResult<T> result = action.get();
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+        try {
+            executionListener.onExecution(
+                    new ClientExecutionListener.ExecutionEvent(lane, operation, elapsed, result));
+        } catch (RuntimeException e) {
+            System.getLogger(GMClient.class.getName())
+                    .log(System.Logger.Level.DEBUG, "ClientExecutionListener threw an exception", e);
+        }
+        return result;
     }
 
     /**
@@ -454,7 +540,7 @@ public final class GMClient implements AutoCloseable {
                 throw new IllegalStateException("Unable to execute GraphicsMagick at '" + configuredPath + "'",
                         firstError);
             }
-            Optional<Path> fallback = GMService.findExecutable();
+            Optional<Path> fallback = findExecutable();
             if (fallback.isEmpty()) {
                 throw new IllegalStateException("Unable to locate GraphicsMagick executable 'gm'", firstError);
             }

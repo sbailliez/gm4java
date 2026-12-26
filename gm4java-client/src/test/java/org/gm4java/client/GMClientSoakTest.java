@@ -48,7 +48,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Run via {@code mvn test -Psoak -Dgroups=soak} or {@code mvn verify -Psoak}.
  */
 @Tag("soak")
-@EnabledIf("org.gm4java.engine.support.GMIntegrationTest#isGraphicsMagickAvailable")
+@EnabledIf("org.gm4java.client.GMClientIntegrationTest#isGraphicsMagickAvailable")
 class GMClientSoakTest {
 
     private static final int CHAOS_WORKERS = 16;

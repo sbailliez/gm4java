@@ -16,8 +16,6 @@
 package org.gm4java.client;
 
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -49,7 +47,7 @@ final class BatchWorker {
 
     static final int MAX_BATCH_COMMAND_BYTES = 4096;
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(BatchWorker.class);
+    private static final System.Logger LOGGER = System.getLogger(BatchWorker.class.getName());
     private static final Cleaner CLEANER = Cleaner.create();
     private static final String PASS_PREFIX = "__GM4JAVA_OK_";
     private static final String FAIL_PREFIX = "__GM4JAVA_NG_";
@@ -531,7 +529,7 @@ final class BatchWorker {
                     writer.write("exit" + EOL);
                     writer.flush();
                 } catch (IOException e) {
-                    LOGGER.debug("Failed to send graceful exit to GraphicsMagick: {}", e.getMessage(), e);
+                    LOGGER.log(System.Logger.Level.DEBUG, "Failed to send graceful exit to GraphicsMagick", e);
                 }
                 quietlyClose(writer);
                 quietlyClose(out);
@@ -594,7 +592,7 @@ final class BatchWorker {
                         }
                     }
                 } catch (Exception e) {
-                    LOGGER.debug(e.getMessage(), e);
+                    LOGGER.log(System.Logger.Level.DEBUG, "Cleanup error", e);
                 }
             }
         }
@@ -603,7 +601,7 @@ final class BatchWorker {
             try {
                 closeable.close();
             } catch (Exception e) {
-                LOGGER.debug(e.getMessage(), e);
+                LOGGER.log(System.Logger.Level.DEBUG, "Cleanup error", e);
             }
         }
     }

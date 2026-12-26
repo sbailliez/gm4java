@@ -16,8 +16,6 @@
 package org.gm4java.client;
 
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -40,7 +38,7 @@ import java.util.function.LongSupplier;
  */
 final class BulkheadPool implements AutoCloseable {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(BulkheadPool.class);
+    private static final System.Logger LOGGER = System.getLogger(BulkheadPool.class.getName());
     private static final Duration MAX_NANOS_DURATION = Duration.ofNanos(Long.MAX_VALUE);
 
     @FunctionalInterface
@@ -293,7 +291,7 @@ final class BulkheadPool implements AutoCloseable {
                     discardWorker(warm, RetireReason.NONE);
                 }
             } catch (IOException e) {
-                LOGGER.debug("Background worker warm-up failed: {}", e.getMessage(), e);
+                LOGGER.log(System.Logger.Level.DEBUG, "Background worker warm-up failed", e);
             } finally {
                 permits.release();
             }

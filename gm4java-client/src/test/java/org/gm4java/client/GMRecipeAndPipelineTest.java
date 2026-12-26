@@ -61,7 +61,7 @@ class GMRecipeAndPipelineTest {
                 .timeout(Duration.ofSeconds(5))
                 .build();
 
-        assertThat(thumb.resolveSizeHint(ImageFormat.JPEG)).contains("600x400");
+        assertThat(thumb.resolveSizeHint(ImageFormat.JPEG)).contains("800x1000");
         assertThat(thumb.resolveSizeHint(ImageFormat.PNG)).isEmpty();
         assertThat(thumb.singleFrameOnly()).isTrue();
         assertThat(thumb.outputFormat()).contains(ImageFormat.WEBP);
@@ -174,6 +174,47 @@ class GMRecipeAndPipelineTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> GMPipeline.from(src).background("   "))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMPipeline.from(src).write(thumb).execute())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("detached");
+
+        // Single-dimension JPEG shrink-on-load hints
+        assertThat(GMRecipe.builder().resizeWidth(300).build().resolveSizeHint(ImageFormat.JPEG)).contains("600x");
+        assertThat(GMRecipe.builder().resizeHeight(250).build().resolveSizeHint(ImageFormat.JPEG)).contains("x500");
+        assertThat(GMPipeline.from(src).resizeWidth(300).write(thumb).build().toCommandList(ImageFormat.JPEG))
+                .containsSequence("-size", "600x");
+        assertThat(GMPipeline.from(src).resizeHeight(250).write(thumb).build().toCommandList(ImageFormat.JPEG))
+                .containsSequence("-size", "x500");
+    }
+
+    @Test
+    void imageOrientation_parsesCodesNamesAndSwapsDimensions() {
+        assertThat(ImageOrientation.fromExifValue("1")).isEqualTo(ImageOrientation.TOP_LEFT);
+        assertThat(ImageOrientation.fromExifValue("2")).isEqualTo(ImageOrientation.TOP_RIGHT);
+        assertThat(ImageOrientation.fromExifValue("3")).isEqualTo(ImageOrientation.BOTTOM_RIGHT);
+        assertThat(ImageOrientation.fromExifValue("4")).isEqualTo(ImageOrientation.BOTTOM_LEFT);
+        assertThat(ImageOrientation.fromExifValue("5")).isEqualTo(ImageOrientation.LEFT_TOP);
+        assertThat(ImageOrientation.fromExifValue("6")).isEqualTo(ImageOrientation.RIGHT_TOP);
+        assertThat(ImageOrientation.fromExifValue("7")).isEqualTo(ImageOrientation.RIGHT_BOTTOM);
+        assertThat(ImageOrientation.fromExifValue("8")).isEqualTo(ImageOrientation.LEFT_BOTTOM);
+        assertThat(ImageOrientation.fromExifValue("RightTop")).isEqualTo(ImageOrientation.RIGHT_TOP);
+        assertThat(ImageOrientation.fromExifValue("")).isEqualTo(ImageOrientation.UNDEFINED);
+        assertThat(ImageOrientation.fromExifValue(null)).isEqualTo(ImageOrientation.UNDEFINED);
+        assertThat(ImageOrientation.fromExifValue("99")).isEqualTo(ImageOrientation.UNDEFINED);
+
+        assertThat(ImageOrientation.RIGHT_TOP.exifCode()).isEqualTo(6);
+        assertThat(ImageOrientation.RIGHT_TOP.swapsDimensions()).isTrue();
+        assertThat(ImageOrientation.TOP_LEFT.swapsDimensions()).isFalse();
+
+        ImageMetadata rotated = ImageMetadata.parse("300\n500\nJPEG\n1\nDirectClass\nORIENT=6\n");
+        assertThat(rotated.orientation()).isEqualTo(ImageOrientation.RIGHT_TOP);
+        assertThat(rotated.orientedWidth()).isEqualTo(500);
+        assertThat(rotated.orientedHeight()).isEqualTo(300);
+
+        ImageMetadata normal = ImageMetadata.parse("300\n500\nPNG\n1\nGrayscale\nORIENT=\n");
+        assertThat(normal.orientation()).isEqualTo(ImageOrientation.UNDEFINED);
+        assertThat(normal.orientedWidth()).isEqualTo(300);
+        assertThat(normal.orientedHeight()).isEqualTo(500);
     }
 
     @Test
@@ -225,6 +266,8 @@ class GMRecipeAndPipelineTest {
         assertThat(defaults.sniffInputs()).isTrue();
         assertThat(defaults.asyncReplacement()).isTrue();
 
+        ClientExecutionListener listener = event -> {
+        };
         GMClientConfig custom = GMClientConfig.builder()
                 .gmPath(Path.of("/opt/gm"))
                 .fastLaneWorkers(3)
@@ -239,6 +282,7 @@ class GMRecipeAndPipelineTest {
                 .maxStreamingOutputBytes(1024L * 1024L)
                 .sniffInputs(false)
                 .asyncReplacement(false)
+                .executionListener(listener)
                 .openMpThreads(2)
                 .tempDirectory(Path.of("/tmp"))
                 .memoryLimit("256MiB")
@@ -251,6 +295,7 @@ class GMRecipeAndPipelineTest {
                 .build();
 
         assertThat(custom.gmPath()).isEqualTo("/opt/gm");
+        assertThat(custom.executionListener()).isSameAs(listener);
         assertThat(custom.fastLaneWorkers()).isEqualTo(3);
         assertThat(custom.slowLaneWorkers()).isEqualTo(5);
         assertThat(custom.environment())

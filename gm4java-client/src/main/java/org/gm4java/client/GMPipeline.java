@@ -75,7 +75,11 @@ public final class GMPipeline {
      * @return a new pipeline {@link Builder}
      */
     public static Builder from(Path source) {
-        return new Builder(Objects.requireNonNull(source, "source"));
+        return new Builder(Objects.requireNonNull(source, "source"), null);
+    }
+
+    static Builder forClient(GMClient client, Path source) {
+        return new Builder(Objects.requireNonNull(source, "source"), Objects.requireNonNull(client, "client"));
     }
 
     public Path source() {
@@ -102,11 +106,19 @@ public final class GMPipeline {
         Objects.requireNonNull(inputFormat, "inputFormat");
         List<String> cmd = new ArrayList<>();
         cmd.add("convert");
-        if (autoSizeHint && inputFormat == ImageFormat.JPEG && maxResizeWidth > 0 && maxResizeHeight > 0) {
-            long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
-            long hintH = Math.min(Integer.MAX_VALUE, (long) maxResizeHeight * SHRINK_HINT_MULTIPLIER);
+        if (autoSizeHint && inputFormat == ImageFormat.JPEG && (maxResizeWidth > 0 || maxResizeHeight > 0)) {
             cmd.add("-size");
-            cmd.add(hintW + "x" + hintH);
+            if (maxResizeWidth > 0 && maxResizeHeight > 0) {
+                long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
+                long hintH = Math.min(Integer.MAX_VALUE, (long) maxResizeHeight * SHRINK_HINT_MULTIPLIER);
+                cmd.add(hintW + "x" + hintH);
+            } else if (maxResizeWidth > 0) {
+                long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
+                cmd.add(hintW + "x");
+            } else {
+                long hintH = Math.min(Integer.MAX_VALUE, (long) maxResizeHeight * SHRINK_HINT_MULTIPLIER);
+                cmd.add("x" + hintH);
+            }
         }
         cmd.add(GMRecipe.formatInputArg(inputFormat, source.toString(), singleFrameOnly));
 
@@ -133,6 +145,7 @@ public final class GMPipeline {
      */
     public static final class Builder {
         private final Path source;
+        private final @Nullable GMClient boundClient;
         private final List<Step> steps = new ArrayList<>();
         private final List<Path> outputs = new ArrayList<>();
         private boolean autoSizeHint = true;
@@ -141,8 +154,9 @@ public final class GMPipeline {
         private int maxResizeHeight;
         private @Nullable Duration timeout;
 
-        private Builder(Path source) {
+        private Builder(Path source, @Nullable GMClient boundClient) {
             this.source = source;
+            this.boundClient = boundClient;
         }
 
         public Builder autoOrient() {
@@ -175,6 +189,7 @@ public final class GMPipeline {
             if (width <= 0) {
                 throw new IllegalArgumentException("width must be positive");
             }
+            maxResizeWidth = Math.max(maxResizeWidth, width);
             return option("-resize", width + "x");
         }
 
@@ -182,6 +197,7 @@ public final class GMPipeline {
             if (height <= 0) {
                 throw new IllegalArgumentException("height must be positive");
             }
+            maxResizeHeight = Math.max(maxResizeHeight, height);
             return option("-resize", "x" + height);
         }
 
@@ -297,6 +313,22 @@ public final class GMPipeline {
                 throw new IllegalStateException("GMPipeline requires at least one write(...) output");
             }
             return new GMPipeline(this);
+        }
+
+        /**
+         * Builds and immediately executes this pipeline on the {@link GMClient} that created it via
+         * {@link GMClient#pipeline(Path)}.
+         *
+         * @return list of output paths wrapped in {@link GMResult}
+         * @throws IllegalStateException
+         *             if this builder was not created via {@link GMClient#pipeline(Path)}
+         */
+        public GMResult<List<Path>> execute() {
+            if (boundClient == null) {
+                throw new IllegalStateException(
+                        "Cannot call execute() on a detached GMPipeline.Builder; use GMClient.pipeline(path)");
+            }
+            return boundClient.execute(build());
         }
 
         private static String requireNonBlank(String value, String name) {

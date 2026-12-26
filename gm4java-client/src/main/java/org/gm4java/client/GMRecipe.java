@@ -102,10 +102,18 @@ public final class GMRecipe {
         if (explicitSizeHint != null) {
             return Optional.of(explicitSizeHint);
         }
-        if (autoSizeHint && inputFormat == ImageFormat.JPEG && maxResizeWidth > 0 && maxResizeHeight > 0) {
-            long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
+        if (autoSizeHint && inputFormat == ImageFormat.JPEG && (maxResizeWidth > 0 || maxResizeHeight > 0)) {
+            if (maxResizeWidth > 0 && maxResizeHeight > 0) {
+                long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
+                long hintH = Math.min(Integer.MAX_VALUE, (long) maxResizeHeight * SHRINK_HINT_MULTIPLIER);
+                return Optional.of(hintW + "x" + hintH);
+            }
+            if (maxResizeWidth > 0) {
+                long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
+                return Optional.of(hintW + "x");
+            }
             long hintH = Math.min(Integer.MAX_VALUE, (long) maxResizeHeight * SHRINK_HINT_MULTIPLIER);
-            return Optional.of(hintW + "x" + hintH);
+            return Optional.of("x" + hintH);
         }
         return Optional.empty();
     }
@@ -154,6 +162,7 @@ public final class GMRecipe {
             if (width <= 0) {
                 throw new IllegalArgumentException("width must be positive");
             }
+            maxResizeWidth = Math.max(maxResizeWidth, width);
             return option("-resize", width + "x");
         }
 
@@ -161,6 +170,7 @@ public final class GMRecipe {
             if (height <= 0) {
                 throw new IllegalArgumentException("height must be positive");
             }
+            maxResizeHeight = Math.max(maxResizeHeight, height);
             return option("-resize", "x" + height);
         }
 
