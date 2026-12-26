@@ -149,6 +149,21 @@ class ReaderWriterProcessImplTest {
     }
 
     @Test
+    void destroy_terminatesDescendants() {
+        ProcessHandle descendant = org.mockito.Mockito.mock(ProcessHandle.class);
+        when(descendant.isAlive()).thenReturn(true);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(process.descendants()).thenAnswer(inv -> calls.getAndIncrement() == 0
+                ? java.util.stream.Stream.of(descendant) : java.util.stream.Stream.empty());
+
+        sut().destroy();
+
+        verify(descendant).destroy();
+        verify(descendant).destroyForcibly();
+        verify(process).destroy();
+    }
+
+    @Test
     void destroy_isIdempotent() {
         ReaderWriterProcessImpl impl = sut();
         impl.destroy();

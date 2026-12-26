@@ -164,6 +164,12 @@ class GMIntegrationTest {
             assertThatThrownBy(() -> service.execute("convert", oversizedWithNewline))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("4096");
+            // Multi-byte UTF-8 > 4096 bytes must also be rejected cleanly without poisoning the pool
+            String multiByte = "中".repeat(1360);
+            assertThatThrownBy(() -> service.execute("identify", "-format", multiByte, input.toString()))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("UTF-8 bytes");
+            assertThat(service.getPoolStats().destroyedCount()).isZero();
 
             // Connection remains healthy after GM/IO/validation errors
             String ok = service.execute("identify", "-ping", "-format", "%m", input.toString());
@@ -218,6 +224,34 @@ class GMIntegrationTest {
             identifyCmd.run(identify);
 
             assertThat(out.getOutput()).containsExactly("90", "150", "PNG");
+        }
+    }
+
+    @Test
+    void pooledGMService_concurrentCloseAndExecute_doesNotCorruptOutputs() throws Exception {
+        GMConnectionPoolConfig config = GMConnectionPoolConfig.builder()
+                .maxActive(1)
+                .build();
+        try (PooledGMService service = new PooledGMService(config);
+                ExecutorService executor = Executors.newFixedThreadPool(3)) {
+            for (int i = 0; i < 10; i++) {
+                org.gm4java.engine.GMConnection conn = service.getConnection();
+                Future<String> f1 = executor.submit(() -> conn.execute("version"));
+                Future<?> f2 = executor.submit((Callable<Void>) () -> {
+                    conn.close();
+                    return null;
+                });
+                String tagged = service.execute("identify", "-format", "TAG_THREE", "xc:blue");
+                assertThat(tagged).isEqualTo("TAG_THREE");
+                try {
+                    assertThat(f1.get(5, TimeUnit.SECONDS)).contains("GraphicsMagick");
+                } catch (java.util.concurrent.ExecutionException e) {
+                    assertThat(e.getCause())
+                            .isInstanceOf(org.gm4java.engine.GMServiceException.class)
+                            .hasMessageContaining("closed");
+                }
+                f2.get(5, TimeUnit.SECONDS);
+            }
         }
     }
 }

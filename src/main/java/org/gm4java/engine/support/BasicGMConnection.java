@@ -23,6 +23,7 @@ import org.jspecify.annotations.Nullable;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -42,19 +43,34 @@ class BasicGMConnection implements GMConnection {
     static final int MAX_BATCH_COMMAND_LENGTH = 4096;
 
     private static final int NORMAL_BUFFER_SIZE = 4096;
+    private static final int READ_BUFFER_SIZE = 8192;
+    private static final int DEFAULT_COMMAND_CAPACITY = 128;
     private static final String EOL = System.lineSeparator();
     private static final int EOL_SIZE = EOL.length();
+    private static final int EOL_UTF8_BYTES = EOL.getBytes(StandardCharsets.UTF_8).length;
     private static final char QUOTE = '"';
     private static final Duration MAX_NANOS_DURATION = Duration.ofNanos(Long.MAX_VALUE);
+
+    private static final int UTF8_1_BYTE_MAX = 0x7F;
+    private static final int UTF8_2_BYTE_MAX = 0x7FF;
+    private static final int UTF8_2_BYTES = 2;
+    private static final int UTF8_3_BYTES = 3;
+    private static final int UTF8_4_BYTES = 4;
 
     private static final int STATE_RUNNING = 0;
     private static final int STATE_COMPLETED = 1;
     private static final int STATE_TIMED_OUT = 2;
 
-    private @Nullable ReaderWriterProcess process;
+    private volatile @Nullable ReaderWriterProcess process;
     private final Duration commandTimeout;
     private final int maxOutputChars;
     private final StringBuilder sb = new StringBuilder();
+    private final StringBuilder lineBuf = new StringBuilder();
+    private char @Nullable [] readBuf;
+    private int readPos;
+    private int readLimit;
+    private boolean skipLF;
+    private @Nullable BufferedReader lastBoundedReader;
 
     BasicGMConnection(ReaderWriterProcess process) throws GMServiceException {
         this(process, Duration.ZERO, 0);
@@ -81,7 +97,8 @@ class BasicGMConnection implements GMConnection {
         validateRawCommand(command);
         List<String> argList = arguments == null || arguments.length == 0 ? List.of() : Arrays.asList(arguments);
         validateArguments(argList);
-        return execute(command, argList);
+        String formattedLine = formatCommandLine(command, argList);
+        return executeFormatted(formattedLine);
     }
 
     @Override
@@ -91,10 +108,15 @@ class BasicGMConnection implements GMConnection {
             throw new IllegalArgumentException("Argument 'command' must not be empty");
         }
         validateArguments(command);
-        if (command.getFirst().isBlank()) {
+        String subcommand = command.getFirst();
+        if (subcommand.isBlank()) {
             throw new IllegalArgumentException("Argument 'command' must not be blank");
         }
-        return execute(null, command);
+        if (subcommand.trim().equalsIgnoreCase("set")) {
+            throw new IllegalArgumentException("Command 'set' is not permitted in batch mode");
+        }
+        String formattedLine = formatCommandLine(null, command);
+        return executeFormatted(formattedLine);
     }
 
     @Override
@@ -112,13 +134,12 @@ class BasicGMConnection implements GMConnection {
         return current != null && current.isAlive();
     }
 
-    protected String execute(@Nullable String command, List<String> arguments)
+    protected String executeFormatted(String formattedLine)
             throws IOException, GMException, GMServiceException {
         ReaderWriterProcess current = process;
         if (current == null) {
             throw new GMServiceException("GMConnection is already closed.");
         }
-        String formattedLine = formatCommandLine(command, arguments);
 
         AtomicInteger timeoutState = null;
         ScheduledFuture<?> timeoutTask = null;
@@ -131,20 +152,26 @@ class BasicGMConnection implements GMConnection {
             String result = readResult(current);
             if (timeoutState != null && !timeoutState.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
                 process = null;
+                current.destroy();
                 throw timeoutException(null);
             }
             return result;
-        } catch (GMServiceException | IOException | GMException e) {
+        } catch (Throwable t) {
             if (timeoutState != null && !timeoutState.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
                 process = null;
-                throw timeoutException(e);
+                current.destroy();
+                throw timeoutException(t);
             }
-            throw e;
+            throw t;
         } finally {
             if (timeoutTask != null) {
                 timeoutTask.cancel(false);
             }
         }
+    }
+
+    static String pingCommandLine() {
+        return "ping" + EOL;
     }
 
     private static void validateRawCommand(String command) {
@@ -154,15 +181,47 @@ class BasicGMConnection implements GMConnection {
         if (command.indexOf('\n') >= 0 || command.indexOf('\r') >= 0) {
             throw new IllegalArgumentException("Argument 'command' must not contain line breaks");
         }
-        if (command.trim().startsWith("#")) {
+        if (command.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Argument 'command' must not contain NUL characters");
+        }
+        String trimmed = command.trim();
+        if (trimmed.startsWith("#")) {
             throw new IllegalArgumentException("Argument 'command' must not start with '#'");
         }
+        int quotes = 0;
+        for (int i = 0; i < command.length(); i++) {
+            if (command.charAt(i) == QUOTE) {
+                quotes++;
+            }
+        }
+        if ((quotes & 1) != 0) {
+            throw new IllegalArgumentException("Argument 'command' has unbalanced double quotes");
+        }
+        String firstToken = extractFirstToken(trimmed);
+        if (firstToken.equalsIgnoreCase("set")) {
+            throw new IllegalArgumentException("Command 'set' is not permitted in batch mode");
+        }
+    }
+
+    private static String extractFirstToken(String trimmed) {
+        int end = 0;
+        while (end < trimmed.length() && !Character.isWhitespace(trimmed.charAt(end))) {
+            end++;
+        }
+        String token = trimmed.substring(0, end);
+        if (token.length() >= 2 && token.charAt(0) == QUOTE && token.charAt(token.length() - 1) == QUOTE) {
+            return token.substring(1, token.length() - 1);
+        }
+        return token;
     }
 
     private static void validateArguments(List<String> arguments) {
         for (String arg : arguments) {
             if (arg == null) {
                 throw new NullPointerException("Command arguments must not contain null elements");
+            }
+            if (arg.indexOf('\0') >= 0) {
+                throw new IllegalArgumentException("Command arguments must not contain NUL characters");
             }
         }
     }
@@ -186,7 +245,7 @@ class BasicGMConnection implements GMConnection {
     }
 
     private static String formatCommandLine(@Nullable String command, List<String> arguments) {
-        StringBuilder line = new StringBuilder();
+        StringBuilder line = new StringBuilder(DEFAULT_COMMAND_CAPACITY);
         if (command != null) {
             line.append(command);
         }
@@ -208,13 +267,33 @@ class BasicGMConnection implements GMConnection {
             }
             line.append(QUOTE);
         }
-        if (line.length() + EOL_SIZE > MAX_BATCH_COMMAND_LENGTH) {
+        if (utf8ByteLength(line) + EOL_UTF8_BYTES > MAX_BATCH_COMMAND_LENGTH) {
             throw new IllegalArgumentException(
                     "Serialized GraphicsMagick batch command exceeds maximum length of "
-                            + MAX_BATCH_COMMAND_LENGTH + " characters");
+                            + MAX_BATCH_COMMAND_LENGTH + " UTF-8 bytes");
         }
         line.append(EOL);
         return line.toString();
+    }
+
+    static int utf8ByteLength(CharSequence sequence) {
+        int bytes = 0;
+        int length = sequence.length();
+        for (int i = 0; i < length; i++) {
+            char ch = sequence.charAt(i);
+            if (ch <= UTF8_1_BYTE_MAX) {
+                bytes++;
+            } else if (ch <= UTF8_2_BYTE_MAX) {
+                bytes += UTF8_2_BYTES;
+            } else if (Character.isHighSurrogate(ch) && i + 1 < length
+                    && Character.isLowSurrogate(sequence.charAt(i + 1))) {
+                bytes += UTF8_4_BYTES;
+                i++;
+            } else {
+                bytes += UTF8_3_BYTES;
+            }
+        }
+        return bytes;
     }
 
     private static void sendCommandLine(ReaderWriterProcess current, String formattedLine)
@@ -253,6 +332,9 @@ class BasicGMConnection implements GMConnection {
                 throw new GMException(output);
             }
             if (!multiLine && firstLine == null) {
+                if (maxOutputChars > 0 && line.length() > maxOutputChars) {
+                    throw outputExceededException();
+                }
                 firstLine = line;
             } else {
                 if (!multiLine) {
@@ -266,6 +348,7 @@ class BasicGMConnection implements GMConnection {
             }
         }
         String partial = multiLine ? getGMOutput() : (firstLine == null ? "" : firstLine);
+        trimBuffersIfOversized();
         throw new GMServiceException("Input from GraphicsMagick was closed unexpectedly after receiving: " + partial);
     }
 
@@ -285,61 +368,95 @@ class BasicGMConnection implements GMConnection {
         return readBoundedLine(reader, maxAllowed, passSentinel, failSentinel, remaining);
     }
 
+    @SuppressWarnings("ReferenceEquality")
     private @Nullable String readBoundedLine(
             BufferedReader reader,
             int maxReadChars,
             String passSentinel,
             String failSentinel,
             int remainingOutputChars) throws GMServiceException {
-        StringBuilder lineBuf = new StringBuilder();
+        if (readBuf == null) {
+            readBuf = new char[READ_BUFFER_SIZE];
+        }
+        if (lastBoundedReader != reader) {
+            readPos = 0;
+            readLimit = 0;
+            skipLF = false;
+            lastBoundedReader = reader;
+        }
+        char[] buf = readBuf;
+        lineBuf.setLength(0);
+        boolean matchesPass = true;
+        boolean matchesFail = true;
+        int passLen = passSentinel.length();
+        int failLen = failSentinel.length();
         try {
-            int ch;
-            while ((ch = reader.read()) != -1) {
-                if (ch == '\n') {
-                    return lineBuf.toString();
-                }
-                if (ch == '\r') {
-                    reader.mark(1);
-                    int next = reader.read();
-                    if (next != '\n' && next != -1) {
-                        reader.reset();
+            while (true) {
+                if (readPos >= readLimit) {
+                    int n = reader.read(buf, 0, buf.length);
+                    if (n == -1) {
+                        return lineBuf.isEmpty() ? null : lineBuf.toString();
                     }
-                    return lineBuf.toString();
+                    readPos = 0;
+                    readLimit = n;
                 }
-                if (lineBuf.length() >= maxReadChars) {
-                    throw outputExceededException();
+                if (skipLF) {
+                    skipLF = false;
+                    if (buf[readPos] == '\n') {
+                        readPos++;
+                        continue;
+                    }
                 }
-                lineBuf.append((char) ch);
-                if (lineBuf.length() > remainingOutputChars
-                        && !isPrefixOf(lineBuf, passSentinel)
-                        && !isPrefixOf(lineBuf, failSentinel)) {
-                    throw outputExceededException();
+                int start = readPos;
+                int baseLen = lineBuf.length();
+                while (readPos < readLimit) {
+                    char ch = buf[readPos];
+                    if (ch == '\n' || ch == '\r') {
+                        lineBuf.append(buf, start, readPos - start);
+                        readPos++;
+                        if (ch == '\r') {
+                            skipLF = true;
+                        }
+                        return lineBuf.toString();
+                    }
+                    int idx = baseLen + (readPos - start);
+                    if (matchesPass) {
+                        matchesPass = idx < passLen && ch == passSentinel.charAt(idx);
+                    }
+                    if (matchesFail) {
+                        matchesFail = idx < failLen && ch == failSentinel.charAt(idx);
+                    }
+                    if (idx >= maxReadChars || (idx >= remainingOutputChars && !matchesPass && !matchesFail)) {
+                        throw outputExceededException();
+                    }
+                    readPos++;
                 }
+                lineBuf.append(buf, start, readPos - start);
             }
         } catch (IOException e) {
+            trimBuffersIfOversized();
             throw new GMServiceException(e.getMessage(), e);
         }
-        return lineBuf.isEmpty() ? null : lineBuf.toString();
-    }
-
-    private static boolean isPrefixOf(CharSequence prefix, String target) {
-        if (prefix.length() > target.length()) {
-            return false;
-        }
-        for (int i = 0; i < prefix.length(); i++) {
-            if (prefix.charAt(i) != target.charAt(i)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private GMServiceException outputExceededException() {
+        trimBuffersIfOversized();
         sb.setLength(0);
-        sb.trimToSize();
+        lineBuf.setLength(0);
         close();
         return new GMServiceException(
                 "GraphicsMagick output exceeded maximum allowed size of " + maxOutputChars + " characters");
+    }
+
+    private void trimBuffersIfOversized() {
+        if (sb.capacity() > NORMAL_BUFFER_SIZE) {
+            sb.setLength(0);
+            sb.trimToSize();
+        }
+        if (lineBuf.capacity() > NORMAL_BUFFER_SIZE) {
+            lineBuf.setLength(0);
+            lineBuf.trimToSize();
+        }
     }
 
     private static boolean isIOError(String output) {

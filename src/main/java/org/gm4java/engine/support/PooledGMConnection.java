@@ -21,7 +21,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Duration;
-import java.util.List;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 
@@ -34,7 +33,7 @@ class PooledGMConnection extends BasicGMConnection {
     private final GMConnectionPool pool;
     private final LongSupplier clockNanos;
     private final long createdNanos;
-    private int count;
+    private long count;
     private @Nullable Throwable exception;
 
     PooledGMConnection(GMConnectionPool pool) throws GMServiceException {
@@ -49,14 +48,14 @@ class PooledGMConnection extends BasicGMConnection {
     }
 
     @Override
-    protected String execute(@Nullable String command, List<String> arguments)
+    protected String executeFormatted(String formattedLine)
             throws IOException, GMException, GMServiceException {
         if (exception != null) {
             throw new GMServiceException(exception.getMessage(), exception);
         }
         count++;
         try {
-            return super.execute(command, arguments);
+            return super.executeFormatted(formattedLine);
         } catch (IOException | GMException e) {
             throw e;
         } catch (GMServiceException | RuntimeException | Error e) {
@@ -73,7 +72,7 @@ class PooledGMConnection extends BasicGMConnection {
      */
     boolean ping() {
         try {
-            super.execute("ping", List.of());
+            super.executeFormatted(pingCommandLine());
             return true;
         } catch (Exception e) {
             exception = e;

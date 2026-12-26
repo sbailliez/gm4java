@@ -40,6 +40,7 @@ import java.util.Objects;
 class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
     private static final Logger LOGGER = LoggerFactory.getLogger(GMConnectionPool.class);
 
+    private final Object factoryLock = new Object();
     private volatile GMProcessFactory.Builder builder;
     private volatile GMProcessFactory gmFactory;
     private final Map<String, String> environment;
@@ -69,7 +70,7 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
         this.gmFactory = builder.buildFactory(config.getGMPath(), environment);
         factory.pool = this;
         // Start the background evictor only after all fields are fully initialized (avoids premature this-escape).
-        setDurationBetweenEvictionRuns(config.getTimeBetweenEvictionRuns());
+        setDurationBetweenEvictionRuns(GMConnectionPoolConfig.clampToMillisRange(config.getTimeBetweenEvictionRuns()));
     }
 
     private static GenericObjectPoolConfig<PooledGMConnection> withoutEvictor(
@@ -94,6 +95,9 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
                 throw gmse;
             }
             throw e;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new GMServiceException(e.getMessage(), e);
         } catch (RuntimeException e) {
             throw e;
         } catch (Exception e) {
@@ -129,6 +133,9 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
         } catch (GMServiceException e) {
             throw e;
         } catch (IOException e) {
+            throw new GMServiceException(e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             throw new GMServiceException(e.getMessage(), e);
         } catch (RuntimeException e) {
             throw e;
@@ -168,14 +175,17 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
     }
 
     /**
-     * Sets the path to GraphicsMagick executable.
+     * Sets the path to GraphicsMagick executable and clears idle connections created with the previous path.
      *
      * @param gmPath
      *            the path to GraphicsMagick executable
      */
     public void setGMPath(String gmPath) {
         Objects.requireNonNull(gmPath, "gmPath");
-        this.gmFactory = builder.buildFactory(gmPath, environment);
+        synchronized (factoryLock) {
+            this.gmFactory = builder.buildFactory(gmPath, environment);
+            clear();
+        }
     }
 
     /**
@@ -211,8 +221,11 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
     }
 
     void setProcessFactoryBuilder(GMProcessFactory.Builder builder) {
-        this.builder = Objects.requireNonNull(builder, "builder");
-        this.gmFactory = builder.buildFactory(gmFactory.getGMPath(), environment);
+        Objects.requireNonNull(builder, "builder");
+        synchronized (factoryLock) {
+            this.builder = builder;
+            this.gmFactory = builder.buildFactory(gmFactory.getGMPath(), environment);
+        }
     }
 
     ReaderWriterProcess createProcess() throws GMServiceException {

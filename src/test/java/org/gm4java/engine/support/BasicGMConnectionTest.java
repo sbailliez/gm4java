@@ -17,6 +17,7 @@ package org.gm4java.engine.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -84,11 +85,59 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "", "   ", "# comment", "ping\nversion", "ping\rversion" })
+    @ValueSource(strings = {
+            "", "   ", "# comment", "ping\nversion", "ping\rversion",
+            "identify\0a.png", "convert \"unclosed", "set -feedback off", "  SET -pass x"
+    })
     void execute_rejectsDangerousOrBlankRawCommand_withoutWriting(String badCommand) {
         assertThatThrownBy(() -> sut.execute(badCommand))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(writer.toString()).isEmpty();
+    }
+
+    @Test
+    void execute_rejectsNulInArgumentsAndSetSubcommandInList() {
+        assertThatThrownBy(() -> sut.execute("identify", "bad\0arg"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("NUL");
+        assertThatThrownBy(() -> sut.execute(List.of("set", "-feedback", "off")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("set");
+        assertThat(writer.toString()).isEmpty();
+    }
+
+    @Test
+    void execute_rejectsMultiByteUtf8CommandExceeding4096Bytes() {
+        String cjk = "中".repeat(1360);
+        assertThat(cjk.length()).isLessThan(BasicGMConnection.MAX_BATCH_COMMAND_LENGTH);
+        assertThatThrownBy(() -> sut.execute("identify", "-format", cjk, "xc:white"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("UTF-8 bytes");
+        assertThat(writer.toString()).isEmpty();
+        assertThat(BasicGMConnection.utf8ByteLength("aé中😀")).isEqualTo(1 + 2 + 3 + 4);
+    }
+
+    @Test
+    void execute_enforcesMaxOutputChars_whenFirstLineIsSentinelPrefix() throws Exception {
+        when(process.getPassSentinel()).thenReturn("__GM4JAVA_OK_0123456789abcdef__");
+        when(process.getFailSentinel()).thenReturn("__GM4JAVA_NG_0123456789abcdef__");
+        BasicGMConnection bounded = new BasicGMConnection(process, Duration.ZERO, 5);
+        when(process.getReader()).thenReturn(
+                new BufferedReader(new StringReader("__GM4JAVA_OK_\n__GM4JAVA_OK_0123456789abcdef__\n")));
+
+        assertThatThrownBy(() -> bounded.execute("identify"))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("maximum allowed size");
+        verify(process).destroy();
+    }
+
+    @Test
+    void execute_readsBoundedOutputAcrossMultiple8KbChunks_andHandlesBareCr() throws Exception {
+        String payload = "x".repeat(10_000);
+        BasicGMConnection bounded = new BasicGMConnection(process, Duration.ZERO, 12_000);
+        when(process.getReader()).thenReturn(new BufferedReader(new StringReader(payload + "\rOK\r")));
+
+        assertThat(bounded.execute("identify")).isEqualTo(payload);
     }
 
     @Test
@@ -187,7 +236,7 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
         assertThatThrownBy(() -> timed.execute("convert"))
                 .isInstanceOf(GMServiceException.class)
                 .hasMessageContaining("timed out");
-        verify(process).destroy();
+        verify(process, atLeastOnce()).destroy();
         assertThat(timed.isAlive()).isFalse();
     }
 
@@ -209,7 +258,7 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
         assertThatThrownBy(() -> timed.execute("convert"))
                 .isInstanceOf(GMServiceException.class)
                 .hasMessageContaining("timed out");
-        verify(process).destroy();
+        verify(process, atLeastOnce()).destroy();
     }
 
     @Test

@@ -149,6 +149,18 @@ class PooledGMConnectionTest extends AbstractGMConnectionTest {
     }
 
     @Test
+    void execute_oversizedCommand_doesNotPoisonHealthyConnection() throws Exception {
+        when(pool.getEvictAfterNumberOfUse()).thenReturn(1);
+        when(reader.readLine()).thenReturn("OK");
+
+        assertThatThrownBy(() -> sut.execute("convert", "a".repeat(5000)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(sut.isHealthy()).isTrue();
+        sut.execute(GM_COMMAND);
+        sut.ensureHealthy();
+    }
+
+    @Test
     void execute_failsFast_whenConnectionAlreadyPoisoned() throws Exception {
         when(reader.readLine()).thenThrow(new IOException("broken pipe"));
         assertThatThrownBy(() -> sut.execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);

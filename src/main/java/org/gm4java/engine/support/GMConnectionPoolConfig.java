@@ -56,6 +56,9 @@ public class GMConnectionPoolConfig {
     static final String ENV_MAGICK_WIDTH_LIMIT = "MAGICK_WIDTH_LIMIT";
     static final String ENV_MAGICK_HEIGHT_LIMIT = "MAGICK_HEIGHT_LIMIT";
 
+    private static final Duration MIN_MILLIS_DURATION = Duration.ofMillis(Long.MIN_VALUE);
+    private static final Duration MAX_MILLIS_DURATION = Duration.ofMillis(Long.MAX_VALUE);
+
     private final GenericObjectPoolConfig<PooledGMConnection> config = new GenericObjectPoolConfig<>();
     private final Map<String, String> environment = new LinkedHashMap<>();
     private WhenExhaustedAction whenExhaustedAction = WhenExhaustedAction.BLOCK;
@@ -164,7 +167,7 @@ public class GMConnectionPoolConfig {
      * @see #getMaxWaitDuration
      */
     public long getMaxWait() {
-        return config.getMaxWaitDuration().toMillis();
+        return safeToMillis(config.getMaxWaitDuration());
     }
 
     /**
@@ -306,7 +309,7 @@ public class GMConnectionPoolConfig {
      * @see #setTimeBetweenEvictionRunsMillis
      */
     public long getTimeBetweenEvictionRunsMillis() {
-        return config.getDurationBetweenEvictionRuns().toMillis();
+        return safeToMillis(config.getDurationBetweenEvictionRuns());
     }
 
     /**
@@ -373,7 +376,7 @@ public class GMConnectionPoolConfig {
      * @see #setMinEvictableIdleTimeMillis
      */
     public long getMinEvictableIdleTimeMillis() {
-        return config.getMinEvictableIdleDuration().toMillis();
+        return safeToMillis(config.getMinEvictableIdleDuration());
     }
 
     /**
@@ -418,7 +421,7 @@ public class GMConnectionPoolConfig {
      * @see #setSoftMinEvictableIdleTimeMillis
      */
     public long getSoftMinEvictableIdleTimeMillis() {
-        return config.getSoftMinEvictableIdleDuration().toMillis();
+        return safeToMillis(config.getSoftMinEvictableIdleDuration());
     }
 
     /**
@@ -741,9 +744,27 @@ public class GMConnectionPoolConfig {
         putEnvironment(ENV_MAGICK_HEIGHT_LIMIT, limit);
     }
 
+    static long safeToMillis(Duration duration) {
+        return clampToMillisRange(duration).toMillis();
+    }
+
+    static Duration clampToMillisRange(Duration duration) {
+        if (duration.compareTo(MAX_MILLIS_DURATION) > 0) {
+            return MAX_MILLIS_DURATION;
+        }
+        if (duration.compareTo(MIN_MILLIS_DURATION) < 0) {
+            return MIN_MILLIS_DURATION;
+        }
+        return duration;
+    }
+
     @SuppressWarnings("deprecation")
     GenericObjectPoolConfig<PooledGMConnection> toPool2Config() {
         GenericObjectPoolConfig<PooledGMConnection> poolConfig = config.clone();
+        poolConfig.setMaxWait(clampToMillisRange(config.getMaxWaitDuration()));
+        poolConfig.setTimeBetweenEvictionRuns(clampToMillisRange(config.getDurationBetweenEvictionRuns()));
+        poolConfig.setMinEvictableIdleDuration(clampToMillisRange(config.getMinEvictableIdleDuration()));
+        poolConfig.setSoftMinEvictableIdleDuration(clampToMillisRange(config.getSoftMinEvictableIdleDuration()));
         switch (whenExhaustedAction) {
             case BLOCK -> poolConfig.setBlockWhenExhausted(true);
             case FAIL -> poolConfig.setBlockWhenExhausted(false);

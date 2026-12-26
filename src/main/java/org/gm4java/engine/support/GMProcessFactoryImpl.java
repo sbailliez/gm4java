@@ -18,12 +18,14 @@ package org.gm4java.engine.support;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -70,6 +72,7 @@ class GMProcessFactoryImpl implements GMProcessFactory {
     private final String gmPath;
     private final Map<String, String> environment;
     private final Duration versionTimeout;
+    private final ReentrantLock detectionLock = new ReentrantLock();
     private volatile @Nullable DetectedFeatures features;
 
     GMProcessFactoryImpl(ReaderWriterProcess.Factory factory, String gmPath) {
@@ -142,7 +145,13 @@ class GMProcessFactoryImpl implements GMProcessFactory {
         if (current != null) {
             return current;
         }
-        synchronized (this) {
+        try {
+            detectionLock.lockInterruptibly();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Interrupted while waiting to detect GraphicsMagick version");
+        }
+        try {
             current = features;
             if (current != null) {
                 return current;
@@ -175,6 +184,8 @@ class GMProcessFactoryImpl implements GMProcessFactory {
                 timeoutTask.cancel(false);
                 proc.destroy();
             }
+        } finally {
+            detectionLock.unlock();
         }
     }
 

@@ -29,10 +29,11 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.lang.ref.Cleaner;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 /**
  * Implementation of {@link ReaderWriterProcess}.
@@ -60,12 +61,14 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
     private static final Logger LOGGER = LoggerFactory.getLogger(ReaderWriterProcessImpl.class);
     private static final Cleaner CLEANER = Cleaner.create();
     private static final long GRACEFUL_DESTROY_TIMEOUT_MILLIS = 500L;
+    private static final long FORCE_DESTROY_WAIT_MILLIS = 250L;
 
     private final Process process;
     private final BufferedReader reader;
     private final Writer writer;
     private final String passSentinel;
     private final String failSentinel;
+    private final CleanupState state;
     private final Cleaner.Cleanable cleanable;
 
     ReaderWriterProcessImpl(String... command) throws IOException {
@@ -95,8 +98,15 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
         InputStream inputStream = process.getInputStream();
         this.writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8));
         this.reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
-        CleanupState state = new CleanupState(process, outputStream, inputStream, writer, reader);
-        this.cleanable = CLEANER.register(this, state);
+        this.state = new CleanupState(process, outputStream, inputStream, writer, reader);
+        CleanupState cleanupState = this.state;
+        // Offload GC-triggered cleanup to a virtual thread so waiting on unresponsive child processes
+        // never blocks the single JVM-wide Cleaner thread.
+        this.cleanable = CLEANER.register(this, () -> {
+            if (!cleanupState.isDestroyed()) {
+                Thread.ofVirtual().name("gm4java-cleaner").start(cleanupState);
+            }
+        });
     }
 
     private static Process startProcess(Map<String, String> environment, String... command) throws IOException {
@@ -139,6 +149,9 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
 
     @Override
     public void destroy() {
+        // Run synchronously so callers (including timeout handlers and pool release) wait until
+        // an in-progress termination finishes, then unregister from Cleaner.
+        state.run();
         cleanable.clean();
     }
 
@@ -148,7 +161,7 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
         private final InputStream inputStream;
         private final Writer writer;
         private final BufferedReader reader;
-        private final AtomicBoolean destroyed = new AtomicBoolean();
+        private volatile boolean destroyed;
 
         private CleanupState(
                 Process process,
@@ -163,13 +176,18 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
             this.reader = reader;
         }
 
+        boolean isDestroyed() {
+            return destroyed;
+        }
+
         @Override
-        public void run() {
-            if (!destroyed.compareAndSet(false, true)) {
+        public synchronized void run() {
+            if (destroyed) {
                 return;
             }
-            // Terminate the child process FIRST so any caller blocked inside BufferedReader.readLine()
-            // or BufferedWriter.write() unblocks immediately instead of deadlocking on their internal locks.
+            destroyed = true;
+            // Terminate the child process and any delegate descendants FIRST so callers blocked inside
+            // BufferedReader.read() or BufferedWriter.write() unblock instead of deadlocking on stream locks.
             try {
                 terminateProcess();
             } finally {
@@ -181,17 +199,49 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
         }
 
         private void terminateProcess() {
+            List<ProcessHandle> descendants = snapshotDescendants();
+            destroyDescendants(descendants, false);
             process.destroy();
-            if (!process.isAlive()) {
-                return;
-            }
-            try {
-                if (!process.waitFor(GRACEFUL_DESTROY_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
+            if (process.isAlive()) {
+                try {
+                    if (!process.waitFor(GRACEFUL_DESTROY_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
+                        destroyDescendants(descendants, true);
+                        process.destroyForcibly();
+                        process.waitFor(FORCE_DESTROY_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    destroyDescendants(descendants, true);
                     process.destroyForcibly();
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                process.destroyForcibly();
+            }
+            // Sweep any surviving delegates even if the parent already exited.
+            destroyDescendants(descendants, true);
+            destroyDescendants(snapshotDescendants(), true);
+        }
+
+        private List<ProcessHandle> snapshotDescendants() {
+            try {
+                Stream<ProcessHandle> stream = process.descendants();
+                return stream == null ? List.of() : stream.toList();
+            } catch (UnsupportedOperationException e) {
+                return List.of();
+            }
+        }
+
+        private static void destroyDescendants(List<ProcessHandle> descendants, boolean forcibly) {
+            for (ProcessHandle handle : descendants) {
+                try {
+                    if (handle.isAlive()) {
+                        if (forcibly) {
+                            handle.destroyForcibly();
+                        } else {
+                            handle.destroy();
+                        }
+                    }
+                } catch (Exception e) {
+                    LOGGER.debug(e.getMessage(), e);
+                }
             }
         }
 

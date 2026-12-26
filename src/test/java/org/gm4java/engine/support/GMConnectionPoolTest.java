@@ -235,12 +235,61 @@ class GMConnectionPoolTest {
     @Test
     void setGMPath_changesCommandSentToGM() throws Exception {
         String gmPath = "random string";
+        PooledGMConnection oldConn = sut.borrowObject();
+        sut.returnObject(oldConn);
+
         sut.setGMPath(gmPath);
 
+        assertThat(sut.getNumIdle()).isZero();
+        verify(process).destroy();
         sut.borrowObject();
-
         assertThat(sut.getGMPath()).isEqualTo(gmPath);
         verify(builder).buildFactory(eq(gmPath), anyMap());
+    }
+
+    @Test
+    void config_hugeDurations_doNotOverflowMillisGettersOrPoolConstructor() {
+        java.time.Duration forever = java.time.temporal.ChronoUnit.FOREVER.getDuration();
+        GMConnectionPoolConfig huge = GMConnectionPoolConfig.builder()
+                .maxWait(forever)
+                .timeBetweenEvictionRuns(forever)
+                .minEvictableIdleDuration(forever)
+                .softMinEvictableIdleDuration(forever)
+                .build();
+        assertThat(huge.getMaxWait()).isEqualTo(Long.MAX_VALUE);
+        assertThat(huge.getTimeBetweenEvictionRunsMillis()).isEqualTo(Long.MAX_VALUE);
+        assertThat(huge.getMinEvictableIdleTimeMillis()).isEqualTo(Long.MAX_VALUE);
+        assertThat(huge.getSoftMinEvictableIdleTimeMillis()).isEqualTo(Long.MAX_VALUE);
+        try (PooledGMService svc = new PooledGMService(huge)) {
+            assertThat(svc.getNumActive()).isZero();
+        }
+    }
+
+    @Test
+    void borrowObject_preservesInterruptFlag_whenInterruptedWhileWaiting() throws Exception {
+        GMConnectionPoolConfig blocked = GMConnectionPoolConfig.builder()
+                .maxActive(1)
+                .whenExhaustedAction(WhenExhaustedAction.BLOCK)
+                .maxWait(java.time.Duration.ofSeconds(10))
+                .build();
+        try (GMConnectionPool pool = new GMConnectionPool(blocked)) {
+            pool.setProcessFactoryBuilder(builder);
+            PooledGMConnection held = pool.borrowObject();
+            java.util.concurrent.atomic.AtomicBoolean interrupted = new java.util.concurrent.atomic.AtomicBoolean();
+            Thread waiter = new Thread(() -> {
+                try {
+                    pool.borrowObject();
+                } catch (GMServiceException e) {
+                    interrupted.set(Thread.currentThread().isInterrupted());
+                }
+            });
+            waiter.start();
+            Thread.sleep(50);
+            waiter.interrupt();
+            waiter.join(2000);
+            assertThat(interrupted.get()).isTrue();
+            pool.releaseObject(held);
+        }
     }
 
     @Test

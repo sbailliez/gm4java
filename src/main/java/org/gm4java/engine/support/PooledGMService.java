@@ -22,6 +22,7 @@ import org.gm4java.engine.GMServiceException;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.lang.ref.Cleaner;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -33,6 +34,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * @author Kenneth Xu
  */
 public class PooledGMService implements GMService {
+    private static final Cleaner WRAPPER_CLEANER = Cleaner.create();
+
     private final GMConnectionPool pool;
 
     /**
@@ -177,31 +180,49 @@ public class PooledGMService implements GMService {
 
     private static final class ConnectionWrapper implements GMConnection {
         private final GMConnectionPool pool;
+        private final Object lock = new Object();
         private final AtomicReference<@Nullable PooledGMConnection> real;
+        private final Cleaner.Cleanable cleanable;
 
         private ConnectionWrapper(GMConnectionPool pool) throws GMServiceException {
             this.pool = pool;
-            this.real = new AtomicReference<>(pool.borrowObject());
+            AtomicReference<@Nullable PooledGMConnection> ref = new AtomicReference<>(pool.borrowObject());
+            this.real = ref;
+            // Reclaim leaked connections on GC so unclosed wrappers cannot pin pool slots and OS processes forever.
+            this.cleanable = WRAPPER_CLEANER.register(this, () -> {
+                PooledGMConnection leaked = ref.getAndSet(null);
+                if (leaked != null) {
+                    Thread.ofVirtual().name("gm4java-leak-reclaim").start(() -> pool.releaseObject(leaked));
+                }
+            });
         }
 
         @Override
         public String execute(String command, String @Nullable ... arguments)
                 throws IOException, GMException, GMServiceException {
-            return requireOpen().execute(command, arguments);
+            synchronized (lock) {
+                return requireOpen().execute(command, arguments);
+            }
         }
 
         @Override
         public String execute(List<String> command) throws IOException, GMException, GMServiceException {
-            return requireOpen().execute(command);
+            synchronized (lock) {
+                return requireOpen().execute(command);
+            }
         }
 
         @Override
         public void close() {
-            PooledGMConnection current = real.getAndSet(null);
-            if (current == null) {
-                return;
+            PooledGMConnection current;
+            synchronized (lock) {
+                current = real.getAndSet(null);
+                if (current == null) {
+                    return;
+                }
+                pool.releaseObject(current);
             }
-            pool.releaseObject(current);
+            cleanable.clean();
         }
 
         private PooledGMConnection requireOpen() throws GMServiceException {
