@@ -61,6 +61,7 @@
         <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
         <checkstyle.version>14.3.0</checkstyle.version>
         <maven-javadoc-plugin.version>3.11.2</maven-javadoc-plugin.version>
+        <surefire.excludedGroups>soak</surefire.excludedGroups>
     </properties>
 
     <dependencies>
@@ -205,6 +206,7 @@
                         <argLine>@{argLine} -javaagent:${net.bytebuddy:byte-buddy-agent:jar}</argLine>
                         <useFile>true</useFile>
                         <redirectTestOutputToFile>true</redirectTestOutputToFile>
+                        <excludedGroups>${surefire.excludedGroups}</excludedGroups>
                         <includes>
                             <include>**/*Test.java</include>
                         </includes>
@@ -336,4 +338,13 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>soak</id>
+            <properties>
+                <surefire.excludedGroups/>
+            </properties>
+        </profile>
+    </profiles>
 </project>

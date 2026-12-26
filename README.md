@@ -86,7 +86,17 @@ try (SimpleGMService service = new SimpleGMService()) {
 mvn verify
 ```
 
-Runs compilation (with Error Prone + NullAway), unit and integration tests, JaCoCo report and coverage gate, source/Javadoc JAR packaging, and Checkstyle. `GMIntegrationTest` runs automatically when `gm` is available on `PATH` and is skipped otherwise.
+Runs compilation (with Error Prone + NullAway), unit and integration tests, JaCoCo report and coverage gate, source/Javadoc JAR packaging, and Checkstyle. `GMIntegrationTest` runs automatically when `gm` is available on `PATH` (or via `GMService.findExecutable()`) and is skipped otherwise. Opt-in `@Tag("soak")` stress and leak tests are excluded from the default build.
+
+To run the soak and leak verification suite against a real `gm` binary (checking OS process leaks, open file descriptors, thread leaks, deadlocks, pool permit preservation, `Cleaner` leak reclamation, timeouts, and cross-request desync):
+
+```bash
+# Run only the soak & leak tests
+mvn test -Psoak -Dgroups=soak
+
+# Run the full build including soak & leak tests
+mvn verify -Psoak
+```
 
 ## Detailed Feature Reference
 
