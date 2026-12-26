@@ -76,6 +76,48 @@ try (SimpleGMService service = new SimpleGMService()) {
 }
 ```
 
+### Modern Client API (`org.gm4java.client`)
+
+For new Java 25 code, `org.gm4java.client` provides a standalone API with zero dependency on `commons-pool2` or `im4java`:
+
+- **RSS-aware bulkhead worker pool**: separate fast lane (`identify`) and slow lane (transforms), `maxWorkerRssBytes` recycling (reading `/proc/<pid>/status` on Linux, `ps` fallback on macOS), use-count/lifetime recycling, and async virtual-thread warm-up.
+- **Single-decode multi-output pipelines (`GMPipeline`)**: decodes the source once and emits multiple variants via `-write` (3–5× faster variant generation).
+- **Zero-temp-file streaming pipes**: `byte[]` and `InputStream`/`OutputStream` overloads run `gm ... -` with virtual-thread stdin/stderr pumping.
+- **Magic-byte pre-sniffer (`ImageSniffer`)**: rejects disguised SVG/PDF/PostScript/HTML/XML/MVG payloads before invoking `gm`, auto-prefixes `format:/path`, defaults single-frame ops to `[0]`, and injects `-size 2Wx2H` shrink-on-load hints for JPEG downscales.
+- **Immutable recipes (`GMRecipe`), typed `ImageMetadata`, and sealed `GMResult`**: thread-safe reusable recipes and exhaustive Java 25 pattern matching (`Ok`, `InvalidImage`, `TimedOut`, `ResourceLimitExceeded`, `Failed`).
+
+```java
+GMClientConfig clientConfig = GMClientConfig.builder()
+        .fastLaneWorkers(2)
+        .slowLaneWorkers(4)
+        .maxWorkerRssBytes(256L * 1024 * 1024)
+        .memoryLimit("256MiB")
+        .build();
+
+GMRecipe thumb = GMRecipe.builder()
+        .autoOrient()
+        .strip()
+        .resize(300, 300)
+        .quality(85)
+        .outputFormat(ImageFormat.JPEG)
+        .build();
+
+try (GMClient client = GMClient.create(clientConfig)) {
+    ImageMetadata meta = client.identify(source).orElseThrow();
+    byte[] thumbBytes = client.transform(sourceBytes, thumb).orElseThrow();
+
+    GMPipeline pipeline = GMPipeline.from(source)
+            .autoOrient().strip()
+            .resize(1600, 1600).write(ImageFormat.JPEG, large)
+            .resize(800, 800).write(ImageFormat.WEBP, medium)
+            .resize(300, 300).write(ImageFormat.WEBP, small)
+            .build();
+    client.execute(pipeline).orElseThrow();
+
+    ClientStats stats = client.stats();
+}
+```
+
 ### Optional `im4java` compatibility
 
 `org.gm4java.im4java.GMBatchCommand` and `org.gm4java.im4java.GMOperation` remain available for existing integrations when `org.im4java:im4java` is provided on the classpath.

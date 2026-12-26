@@ -1,0 +1,520 @@
+/*
+ * Copyright (c) 2011 Original Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.gm4java.client;
+
+import org.gm4java.engine.GMService;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.SequenceInputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Modern Java 25 GraphicsMagick client combining:
+ * <ul>
+ *   <li>A zero-dependency RSS-aware bulkhead pool (separate fast lane for {@code identify} and slow lane for
+ *       transforms)</li>
+ *   <li>Single-decode multi-output {@link GMPipeline} execution</li>
+ *   <li>Zero-temp-file streaming pipe execution for {@code byte[]} and {@link InputStream}/{@link OutputStream}</li>
+ *   <li>Pure-Java magic-byte input sniffing ({@link ImageSniffer}) and automatic JPEG shrink-on-load hints</li>
+ *   <li>Immutable reusable {@link GMRecipe} values, typed {@link ImageMetadata}, and sealed {@link GMResult}</li>
+ * </ul>
+ */
+public final class GMClient implements AutoCloseable {
+
+    private static final int MAX_VERSION_BYTES = 4096;
+    private static final long VERSION_TIMEOUT_SECONDS = 10L;
+    private static final Pattern VERSION_LINE_PATTERN = Pattern.compile("^GraphicsMagick\\s+(\\S+)");
+    private static final int SAFE_MODE_CUTOFF_MAJOR = 1;
+    private static final int SAFE_MODE_CUTOFF_MINOR = 3;
+    private static final int SAFE_MODE_CUTOFF_PATCH = 22;
+    private static final int PATCH_GROUP = 3;
+    private static final Pattern SEMVER_PATTERN = Pattern.compile("^(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?.*$");
+
+    private final GMClientConfig config;
+    private final String effectiveGmPath;
+    private final String version;
+    private final BulkheadPool fastLane;
+    private final BulkheadPool slowLane;
+    private final StreamingExecutor streaming;
+
+    private GMClient(GMClientConfig config, String effectiveGmPath, String version, boolean safeMode) {
+        this.config = config;
+        this.effectiveGmPath = effectiveGmPath;
+        this.version = version;
+        BulkheadPool.WorkerFactory factory = () ->
+                BatchWorker.start(effectiveGmPath, safeMode, config.environment(), config.maxOutputChars());
+        this.fastLane = new BulkheadPool(
+                factory, config, config.fastLaneWorkers(), ProcessRssReader.SYSTEM, System::nanoTime);
+        this.slowLane = new BulkheadPool(
+                factory, config, config.slowLaneWorkers(), ProcessRssReader.SYSTEM, System::nanoTime);
+        this.streaming = new StreamingExecutor(
+                effectiveGmPath, config.environment(), config.maxStreamingOutputBytes());
+    }
+
+    /**
+     * Creates a {@link GMClient} with default configuration.
+     *
+     * @return a new {@link GMClient}
+     */
+    public static GMClient create() {
+        return create(GMClientConfig.defaults());
+    }
+
+    /**
+     * Creates a {@link GMClient} with the given configuration, verifying the GraphicsMagick executable and version.
+     *
+     * @param config
+     *            client configuration
+     * @return a new {@link GMClient}
+     * @throws IllegalStateException
+     *             if GraphicsMagick cannot be executed or its version cannot be parsed
+     */
+    public static GMClient create(GMClientConfig config) {
+        Objects.requireNonNull(config, "config");
+        DetectedGm detected = detectGraphicsMagick(config);
+        return new GMClient(config, detected.path(), detected.version(), detected.safeMode());
+    }
+
+    /**
+     * Returns the detected GraphicsMagick version string (for example {@code "1.3.49"}).
+     *
+     * @return version string
+     */
+    public String graphicsMagickVersion() {
+        return version;
+    }
+
+    /**
+     * Returns the resolved GraphicsMagick executable path.
+     *
+     * @return executable path
+     */
+    public String executablePath() {
+        return effectiveGmPath;
+    }
+
+    /**
+     * Checks whether the fast-lane worker pool can respond to a lightweight {@code ping}.
+     *
+     * @return {@code true} if healthy
+     */
+    public boolean isHealthy() {
+        return fastLane.isHealthy(config.fastLaneTimeout());
+    }
+
+    /**
+     * Returns a snapshot of operational metrics across both bulkhead lanes and streaming executions.
+     *
+     * @return current {@link ClientStats}
+     */
+    public ClientStats stats() {
+        return new ClientStats(
+                fastLane.activeCount(),
+                fastLane.idleCount(),
+                slowLane.activeCount(),
+                slowLane.idleCount(),
+                fastLane.createdCount() + slowLane.createdCount(),
+                fastLane.retiredForRss() + slowLane.retiredForRss(),
+                fastLane.retiredForUseCount() + slowLane.retiredForUseCount(),
+                fastLane.retiredForLifetime() + slowLane.retiredForLifetime(),
+                fastLane.destroyedOnError() + slowLane.destroyedOnError(),
+                streaming.executionCount());
+    }
+
+    /**
+     * Identifies an image file using the fast-lane bulkhead pool (and optional magic-byte sniffing).
+     *
+     * @param path
+     *            image file path
+     * @return typed {@link ImageMetadata} wrapped in {@link GMResult}
+     */
+    public GMResult<ImageMetadata> identify(Path path) {
+        Objects.requireNonNull(path, "path");
+        ImageFormat sniffed = ImageFormat.UNKNOWN;
+        if (config.sniffInputs()) {
+            try {
+                sniffed = ImageSniffer.sniff(path);
+            } catch (IOException e) {
+                return new GMResult.InvalidImage<>("Unable to read image file: " + path, e);
+            }
+            if (!sniffed.isSafeRaster()) {
+                return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed, null);
+            }
+        }
+        String inputArg = GMRecipe.formatInputArg(sniffed, path.toString(), true);
+        List<String> cmd = List.of("identify", "-ping", "-format", ImageMetadata.IDENTIFY_FORMAT, inputArg);
+        return parseMetadata(fastLane.execute(cmd, config.fastLaneTimeout()));
+    }
+
+    /**
+     * Identifies an in-memory image using zero-temp-file streaming pipes.
+     *
+     * @param input
+     *            raw image bytes
+     * @return typed {@link ImageMetadata} wrapped in {@link GMResult}
+     */
+    public GMResult<ImageMetadata> identify(byte[] input) {
+        Objects.requireNonNull(input, "input");
+        return identify(new ByteArrayInputStream(input));
+    }
+
+    /**
+     * Identifies a streamed image using zero-temp-file pipes after sniffing the first 64 bytes.
+     *
+     * @param input
+     *            image input stream (caller retains close responsibility)
+     * @return typed {@link ImageMetadata} wrapped in {@link GMResult}
+     */
+    public GMResult<ImageMetadata> identify(InputStream input) {
+        Objects.requireNonNull(input, "input");
+        SniffedStream sniffed;
+        try {
+            sniffed = sniffAndReplay(input);
+        } catch (IOException e) {
+            return new GMResult.InvalidImage<>("Unable to read image stream", e);
+        }
+        if (config.sniffInputs() && !sniffed.format().isSafeRaster()) {
+            return new GMResult.InvalidImage<>(
+                    "Rejected unsupported or unsafe image format: " + sniffed.format(), null);
+        }
+        String inSpec = sniffed.format().gmPrefix().map(p -> p + ":-").orElse("-");
+        List<String> cmd = List.of("identify", "-ping", "-format", ImageMetadata.IDENTIFY_FORMAT, inSpec);
+        GMResult<byte[]> raw = streaming.executeToBytes(cmd, sniffed.replay(), config.fastLaneTimeout());
+        return parseMetadata(switch (raw) {
+            case GMResult.Ok<byte[]>(byte[] bytes) -> new GMResult.Ok<>(new String(bytes, StandardCharsets.UTF_8));
+            case GMResult.InvalidImage<byte[]>(String m, Throwable c) -> new GMResult.InvalidImage<>(m, c);
+            case GMResult.TimedOut<byte[]>(Duration t, String m) -> new GMResult.TimedOut<>(t, m);
+            case GMResult.ResourceLimitExceeded<byte[]>(String m) -> new GMResult.ResourceLimitExceeded<>(m);
+            case GMResult.Failed<byte[]>(String m, Throwable c) -> new GMResult.Failed<>(m, c);
+        });
+    }
+
+    /**
+     * Transforms a file using an immutable {@link GMRecipe} on the slow-lane bulkhead pool.
+     *
+     * @param input
+     *            source image file
+     * @param output
+     *            destination image file
+     * @param recipe
+     *            immutable transformation recipe
+     * @return destination path wrapped in {@link GMResult}
+     */
+    public GMResult<Path> transform(Path input, Path output, GMRecipe recipe) {
+        Objects.requireNonNull(input, "input");
+        Objects.requireNonNull(output, "output");
+        Objects.requireNonNull(recipe, "recipe");
+        ImageFormat sniffed = ImageFormat.UNKNOWN;
+        if (config.sniffInputs()) {
+            try {
+                sniffed = ImageSniffer.sniff(input);
+            } catch (IOException e) {
+                return new GMResult.InvalidImage<>("Unable to read image file: " + input, e);
+            }
+            if (!sniffed.isSafeRaster()) {
+                return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed, null);
+            }
+        }
+        List<String> cmd = buildRecipeCommand(
+                sniffed,
+                GMRecipe.formatInputArg(sniffed, input.toString(), recipe.singleFrameOnly()),
+                GMRecipe.formatOutputArg(recipe.outputFormat().orElse(null), output.toString()),
+                recipe);
+        Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
+        return mapOk(slowLane.execute(cmd, timeout), output);
+    }
+
+    /**
+     * Transforms an in-memory image using zero-temp-file streaming pipes.
+     *
+     * @param input
+     *            source image bytes
+     * @param recipe
+     *            immutable transformation recipe
+     * @return transformed image bytes wrapped in {@link GMResult}
+     */
+    public GMResult<byte[]> transform(byte[] input, GMRecipe recipe) {
+        Objects.requireNonNull(input, "input");
+        Objects.requireNonNull(recipe, "recipe");
+        SniffedStream sniffed;
+        try {
+            sniffed = sniffAndReplay(new ByteArrayInputStream(input));
+        } catch (IOException e) {
+            return new GMResult.InvalidImage<>("Unable to read image bytes", e);
+        }
+        if (config.sniffInputs() && !sniffed.format().isSafeRaster()) {
+            return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed.format(), null);
+        }
+        ImageFormat outFormat = recipe.outputFormat()
+                .orElse(sniffed.format().isSafeRaster() ? sniffed.format() : null);
+        if (outFormat == null) {
+            return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
+        }
+        String inSpec = GMRecipe.formatInputArg(sniffed.format(), "-", recipe.singleFrameOnly());
+        String outSpec = GMRecipe.formatOutputArg(outFormat, "-");
+        List<String> cmd = buildRecipeCommand(sniffed.format(), inSpec, outSpec, recipe);
+        Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
+        return streaming.executeToBytes(cmd, sniffed.replay(), timeout);
+    }
+
+    /**
+     * Transforms a streamed image directly to an output stream using zero-temp-file pipes.
+     *
+     * @param input
+     *            source image stream (caller retains close responsibility)
+     * @param output
+     *            destination output stream (caller retains close responsibility)
+     * @param recipe
+     *            immutable transformation recipe
+     * @return number of bytes written wrapped in {@link GMResult}
+     */
+    public GMResult<Long> transform(InputStream input, OutputStream output, GMRecipe recipe) {
+        Objects.requireNonNull(input, "input");
+        Objects.requireNonNull(output, "output");
+        Objects.requireNonNull(recipe, "recipe");
+        SniffedStream sniffed;
+        try {
+            sniffed = sniffAndReplay(input);
+        } catch (IOException e) {
+            return new GMResult.InvalidImage<>("Unable to read image stream", e);
+        }
+        if (config.sniffInputs() && !sniffed.format().isSafeRaster()) {
+            return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed.format(), null);
+        }
+        ImageFormat outFormat = recipe.outputFormat()
+                .orElse(sniffed.format().isSafeRaster() ? sniffed.format() : null);
+        if (outFormat == null) {
+            return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
+        }
+        String inSpec = GMRecipe.formatInputArg(sniffed.format(), "-", recipe.singleFrameOnly());
+        String outSpec = GMRecipe.formatOutputArg(outFormat, "-");
+        List<String> cmd = buildRecipeCommand(sniffed.format(), inSpec, outSpec, recipe);
+        Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
+        return streaming.executeToStream(cmd, sniffed.replay(), output, timeout);
+    }
+
+    /**
+     * Executes a single-decode multi-output {@link GMPipeline} on the slow-lane bulkhead pool.
+     *
+     * @param pipeline
+     *            pipeline to execute
+     * @return list of output paths wrapped in {@link GMResult}
+     */
+    public GMResult<List<Path>> execute(GMPipeline pipeline) {
+        Objects.requireNonNull(pipeline, "pipeline");
+        ImageFormat sniffed = ImageFormat.UNKNOWN;
+        if (config.sniffInputs()) {
+            try {
+                sniffed = ImageSniffer.sniff(pipeline.source());
+            } catch (IOException e) {
+                return new GMResult.InvalidImage<>("Unable to read image file: " + pipeline.source(), e);
+            }
+            if (!sniffed.isSafeRaster()) {
+                return new GMResult.InvalidImage<>("Rejected unsupported or unsafe image format: " + sniffed, null);
+            }
+        }
+        List<String> cmd = pipeline.toCommandList(sniffed);
+        Duration timeout = pipeline.timeout().orElse(config.slowLaneTimeout());
+        return mapOk(slowLane.execute(cmd, timeout), pipeline.outputs());
+    }
+
+    /**
+     * Executes a raw command on the fast-lane bulkhead pool.
+     *
+     * @param command
+     *            command and arguments
+     * @param timeout
+     *            per-command timeout
+     * @return command stdout wrapped in {@link GMResult}
+     */
+    public GMResult<String> executeFast(List<String> command, Duration timeout) {
+        return fastLane.execute(command, timeout);
+    }
+
+    /**
+     * Executes a raw command on the slow-lane bulkhead pool.
+     *
+     * @param command
+     *            command and arguments
+     * @param timeout
+     *            per-command timeout
+     * @return command stdout wrapped in {@link GMResult}
+     */
+    public GMResult<String> executeSlow(List<String> command, Duration timeout) {
+        return slowLane.execute(command, timeout);
+    }
+
+    /**
+     * Closes both bulkhead pools and terminates all worker processes.
+     */
+    @Override
+    public void close() {
+        fastLane.close();
+        slowLane.close();
+    }
+
+    private static List<String> buildRecipeCommand(
+            ImageFormat inputFormat,
+            String inputArg,
+            String outputArg,
+            GMRecipe recipe) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add("convert");
+        recipe.resolveSizeHint(inputFormat).ifPresent(hint -> {
+            cmd.add("-size");
+            cmd.add(hint);
+        });
+        cmd.add(inputArg);
+        cmd.addAll(recipe.operations());
+        cmd.add(outputArg);
+        return List.copyOf(cmd);
+    }
+
+    private static GMResult<ImageMetadata> parseMetadata(GMResult<String> raw) {
+        return switch (raw) {
+            case GMResult.Ok<String>(String output) -> {
+                try {
+                    yield new GMResult.Ok<>(ImageMetadata.parse(output));
+                } catch (IllegalArgumentException e) {
+                    yield new GMResult.InvalidImage<>("Could not parse image metadata: " + output, e);
+                }
+            }
+            case GMResult.InvalidImage<String>(String m, Throwable c) -> new GMResult.InvalidImage<>(m, c);
+            case GMResult.TimedOut<String>(Duration t, String m) -> new GMResult.TimedOut<>(t, m);
+            case GMResult.ResourceLimitExceeded<String>(String m) -> new GMResult.ResourceLimitExceeded<>(m);
+            case GMResult.Failed<String>(String m, Throwable c) -> new GMResult.Failed<>(m, c);
+        };
+    }
+
+    private static <T> GMResult<T> mapOk(GMResult<String> raw, T value) {
+        return switch (raw) {
+            case GMResult.Ok<String> ignored -> new GMResult.Ok<>(value);
+            case GMResult.InvalidImage<String>(String m, Throwable c) -> new GMResult.InvalidImage<>(m, c);
+            case GMResult.TimedOut<String>(Duration t, String m) -> new GMResult.TimedOut<>(t, m);
+            case GMResult.ResourceLimitExceeded<String>(String m) -> new GMResult.ResourceLimitExceeded<>(m);
+            case GMResult.Failed<String>(String m, Throwable c) -> new GMResult.Failed<>(m, c);
+        };
+    }
+
+    private record SniffedStream(ImageFormat format, InputStream replay) {
+    }
+
+    private static SniffedStream sniffAndReplay(InputStream input) throws IOException {
+        byte[] header = new byte[ImageSniffer.HEADER_BYTES];
+        int totalRead = 0;
+        while (totalRead < header.length) {
+            int n = input.read(header, totalRead, header.length - totalRead);
+            if (n < 0) {
+                break;
+            }
+            totalRead += n;
+        }
+        ImageFormat format = ImageSniffer.sniff(header, 0, totalRead);
+        byte[] prefix = totalRead == header.length ? header : Arrays.copyOf(header, totalRead);
+        return new SniffedStream(format, new SequenceInputStream(new ByteArrayInputStream(prefix), input));
+    }
+
+    private record DetectedGm(String path, String version, boolean safeMode) {
+    }
+
+    private static DetectedGm detectGraphicsMagick(GMClientConfig config) {
+        String configuredPath = config.gmPath();
+        String effectivePath = configuredPath;
+        Process proc;
+        try {
+            proc = startVersionProcess(effectivePath, config);
+        } catch (IOException firstError) {
+            if (!GMClientConfig.DEFAULT_GM_PATH.equals(configuredPath)) {
+                throw new IllegalStateException("Unable to execute GraphicsMagick at '" + configuredPath + "'",
+                        firstError);
+            }
+            Optional<Path> fallback = GMService.findExecutable();
+            if (fallback.isEmpty()) {
+                throw new IllegalStateException("Unable to locate GraphicsMagick executable 'gm'", firstError);
+            }
+            effectivePath = fallback.get().toString();
+            try {
+                proc = startVersionProcess(effectivePath, config);
+            } catch (IOException secondError) {
+                firstError.addSuppressed(secondError);
+                throw new IllegalStateException("Unable to locate GraphicsMagick executable 'gm'", firstError);
+            }
+        }
+        try {
+            byte[] buf;
+            try (InputStream in = proc.getInputStream()) {
+                buf = in.readNBytes(MAX_VERSION_BYTES);
+            }
+            if (!proc.waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out detecting GraphicsMagick version for '" + effectivePath + "'");
+            }
+            String text = new String(buf, StandardCharsets.UTF_8);
+            for (String line : text.lines().toList()) {
+                Matcher matcher = VERSION_LINE_PATTERN.matcher(line.trim());
+                if (matcher.find()) {
+                    String ver = matcher.group(1);
+                    return new DetectedGm(effectivePath, ver, needsSafeMode(ver));
+                }
+            }
+            throw new IllegalStateException("Unexpected output from '" + effectivePath + " version': " + text);
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed reading GraphicsMagick version for '" + effectivePath + "'", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while detecting GraphicsMagick version", e);
+        } finally {
+            proc.destroyForcibly();
+        }
+    }
+
+    private static Process startVersionProcess(String path, GMClientConfig config) throws IOException {
+        ProcessBuilder pb = new ProcessBuilder(path, "version").redirectErrorStream(true);
+        if (!config.environment().isEmpty()) {
+            pb.environment().putAll(config.environment());
+        }
+        return pb.start();
+    }
+
+    static boolean needsSafeMode(String version) {
+        Matcher matcher = SEMVER_PATTERN.matcher(version.trim());
+        if (!matcher.matches()) {
+            return false;
+        }
+        int major = Integer.parseInt(matcher.group(1));
+        int minor = matcher.group(2) != null ? Integer.parseInt(matcher.group(2)) : 0;
+        int patch = matcher.group(PATCH_GROUP) != null ? Integer.parseInt(matcher.group(PATCH_GROUP)) : 0;
+        if (major != SAFE_MODE_CUTOFF_MAJOR) {
+            return major < SAFE_MODE_CUTOFF_MAJOR;
+        }
+        if (minor != SAFE_MODE_CUTOFF_MINOR) {
+            return minor < SAFE_MODE_CUTOFF_MINOR;
+        }
+        return patch < SAFE_MODE_CUTOFF_PATCH;
+    }
+}
