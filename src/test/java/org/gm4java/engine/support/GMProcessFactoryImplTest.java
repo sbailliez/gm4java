@@ -40,15 +40,18 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @ExtendWith(MockitoExtension.class)
 class GMProcessFactoryImplTest {
@@ -121,6 +124,76 @@ class GMProcessFactoryImplTest {
         when(factory.getProcess(anyMap(), anyString(), anyString(), any(String[].class)))
                 .thenThrow(new IOException("not found"));
         assertThatThrownBy(() -> sut.getVersion()).isInstanceOf(IOException.class);
+    }
+
+    @Test
+    void defaultGMPath_fallsBackAndUsesResolvedPathForVersionAndBatch() throws Exception {
+        Path fallbackPath = Path.of("/opt/homebrew/bin/gm");
+        AtomicInteger resolverCalls = new AtomicInteger();
+        when(factory.getProcess(Map.of(), Constants.GM_PASS, Constants.GM_FAIL, "gm", "version"))
+                .thenThrow(new IOException("Cannot run program \"gm\""));
+        when(factory.getProcess(Map.of(), Constants.GM_PASS, Constants.GM_FAIL, fallbackPath.toString(), "version"))
+                .thenReturn(process);
+        when(process.getReader()).thenReturn(new BufferedReader(new StringReader(fakeGMOutput())));
+
+        sut = new GMProcessFactoryImpl(
+                factory,
+                Constants.DEFAULT_GM_PATH,
+                Map.of(),
+                java.time.Duration.ofSeconds(10),
+                () -> {
+                    resolverCalls.incrementAndGet();
+                    return Optional.of(fallbackPath);
+                });
+
+        assertThat(sut.getVersion()).isEqualTo(GMVersion.parse(version));
+        assertThat(sut.getGMPath()).isEqualTo(Constants.DEFAULT_GM_PATH);
+        assertThat(resolverCalls.get()).isEqualTo(1);
+
+        sut.getProcess();
+        ArgumentCaptor<String[]> cmdCaptor = ArgumentCaptor.forClass(String[].class);
+        verify(factory, times(3)).getProcess(anyMap(), anyString(), anyString(), cmdCaptor.capture());
+        assertThat(cmdCaptor.getAllValues().get(2)[0]).isEqualTo(fallbackPath.toString());
+    }
+
+    @Test
+    void defaultGMPath_rethrowsOriginalErrorWhenFallbackMissingSameOrFails() throws Exception {
+        IOException primary = new IOException("gm missing");
+        IOException secondary = new IOException("fallback missing");
+        Path fallbackPath = Path.of("/opt/homebrew/bin/gm");
+        when(factory.getProcess(Map.of(), Constants.GM_PASS, Constants.GM_FAIL, "gm", "version"))
+                .thenThrow(primary);
+        when(factory.getProcess(Map.of(), Constants.GM_PASS, Constants.GM_FAIL, fallbackPath.toString(), "version"))
+                .thenThrow(secondary);
+
+        sut = new GMProcessFactoryImpl(
+                factory, "gm", Map.of(), java.time.Duration.ofSeconds(10), Optional::empty);
+        assertThatThrownBy(() -> sut.getVersion()).isSameAs(primary);
+
+        sut = new GMProcessFactoryImpl(
+                factory, "gm", Map.of(), java.time.Duration.ofSeconds(10), () -> Optional.of(Path.of("gm")));
+        assertThatThrownBy(() -> sut.getVersion()).isSameAs(primary);
+
+        sut = new GMProcessFactoryImpl(
+                factory, "gm", Map.of(), java.time.Duration.ofSeconds(10), () -> Optional.of(fallbackPath));
+        assertThatThrownBy(() -> sut.getVersion())
+                .isSameAs(primary)
+                .hasSuppressedException(secondary);
+    }
+
+    @Test
+    void explicitGMPath_neverInvokesFallbackResolver() throws Exception {
+        AtomicInteger resolverCalls = new AtomicInteger();
+        when(factory.getProcess(Map.of(), Constants.GM_PASS, Constants.GM_FAIL, gmPath, "version"))
+                .thenThrow(new IOException("explicit missing"));
+        sut = new GMProcessFactoryImpl(
+                factory, gmPath, Map.of(), java.time.Duration.ofSeconds(10), () -> {
+                    resolverCalls.incrementAndGet();
+                    return Optional.of(Path.of("/opt/homebrew/bin/gm"));
+                });
+
+        assertThatThrownBy(() -> sut.getVersion()).isInstanceOf(IOException.class);
+        assertThat(resolverCalls.get()).isZero();
     }
 
     @Test

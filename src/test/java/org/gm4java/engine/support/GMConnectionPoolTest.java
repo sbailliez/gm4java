@@ -372,6 +372,14 @@ class GMConnectionPoolTest {
 
         assertThatThrownBy(() -> config2.setOpenMpThreads(0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> config2.setMaxOutputChars(-1)).isInstanceOf(IllegalArgumentException.class);
+
+        GMConnectionPoolConfig pathConfig = GMConnectionPoolConfig.builder()
+                .gmPath(java.nio.file.Path.of("/opt/homebrew/bin/gm"))
+                .build();
+        assertThat(pathConfig.getGMPath()).isEqualTo("/opt/homebrew/bin/gm");
+        assertThatThrownBy(() -> pathConfig.setGMPath((java.nio.file.Path) null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("gmPath");
     }
 
     @Test

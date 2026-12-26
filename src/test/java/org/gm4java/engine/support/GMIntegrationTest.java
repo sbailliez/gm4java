@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.gm4java.engine.GMCommand;
 import org.gm4java.engine.GMException;
+import org.gm4java.engine.GMService;
 import org.gm4java.im4java.GMBatchCommand;
 import org.gm4java.im4java.GMOperation;
 import org.gm4java.im4java.GMOperation.GeometryAnnotation;
@@ -53,8 +54,9 @@ class GMIntegrationTest {
     Path tempDir;
 
     static boolean isGraphicsMagickAvailable() {
+        String gm = GMService.findExecutable().map(Path::toString).orElse("gm");
         try {
-            Process process = new ProcessBuilder("gm", "version")
+            Process process = new ProcessBuilder(gm, "version")
                     .redirectErrorStream(true)
                     .start();
             try {

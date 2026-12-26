@@ -16,7 +16,7 @@ This repository is a modernized fork of [sharneng/gm4java](https://github.com/sh
   - Enforced per-command timeouts (`commandTimeout`) with deadlock-free process tree termination on virtual threads.
   - Process recycling by usage count (`evictAfterNumberOfUse`) and wall-clock age (`maxConnectionLifetime`), plus `Cleaner`-based leak reclamation for unclosed `GMConnection` wrappers.
   - GraphicsMagick environment and resource limit forwarding (`OMP_NUM_THREADS`, `MAGICK_TMPDIR`, `MAGICK_MEMORY_LIMIT`, `MAGICK_MAP_LIMIT`, `MAGICK_DISK_LIMIT`, `MAGICK_PIXELS_LIMIT`, `MAGICK_WIDTH_LIMIT`, `MAGICK_HEIGHT_LIMIT`).
-  - Operational helpers: `preparePool()`, lightweight `ping`-based `isHealthy()`, `getGraphicsMagickVersion()`, and `getPoolStats()` (`PoolStats`).
+  - Operational helpers: `GMService.findExecutable(...)`, `preparePool()`, lightweight `ping`-based `isHealthy()`, `getGraphicsMagickVersion()`, and `getPoolStats()` (`PoolStats`).
 - **Quality Gates & CI**: Compile-time null safety via JSpecify `@NullMarked` verified with Error Prone and NullAway, Checkstyle, JaCoCo coverage gates (`>= 90%` line, `>= 80%` branch), real GraphicsMagick integration tests (`GMIntegrationTest`), GitHub Actions CI, and Dependabot.
 
 ## Requirements
@@ -140,14 +140,14 @@ Runs compilation (with Error Prone + NullAway), unit and integration tests, JaCo
 | `numTestsPerEvictionRun(int)` | Eviction | Maximum idle connections examined per eviction run. |
 | `minEvictableIdleDuration(Duration)` | Eviction | Minimum idle time before an idle connection is eligible for eviction. |
 | `softMinEvictableIdleDuration(Duration)` | Eviction | Minimum idle time before soft eviction (preserving at least `minIdle` connections). |
-| `gmPath(String)` | Lifecycle | Path to the `gm` executable (default: `"gm"`). Calling `setGMPath(...)` on a live pool also clears idle connections created with the old path. |
+| `gmPath(String)` / `gmPath(Path)` | Lifecycle | Path to the `gm` executable (default: `"gm"`). When left at the default `"gm"`, automatically falls back via `GMService.findExecutable()` if `"gm"` fails to launch. Calling `setGMPath(...)` on a live pool also clears idle connections created with the old path. |
 | `evictAfterNumberOfUse(int)` | Lifecycle | Maximum executed commands before recycling a process (`<= 0` disables; default `0`). Evaluated on borrow/return. |
 | `maxConnectionLifetime(Duration)` | Lifecycle | Maximum wall-clock age of a process before recycling (zero/negative disables). |
 | `commandTimeout(Duration)` | Safety | Maximum duration a single command may run before its process is destroyed (zero/negative disables). |
 | `maxOutputChars(int)` | Safety | Maximum stdout characters buffered per command (`0` = unlimited; must be `>= 0`). |
 | `jmxEnabled(boolean)` | Monitoring | Enables or disables Commons Pool 2 JMX registration (default: `false`, unlike Commons Pool 2's own default). |
 
-`SimpleGMService` also supports `setGMPath(String)`, `getGraphicsMagickVersion()`, `setCommandTimeout(Duration)`, `setMaxOutputChars(int)`, `setEnvironment(Map<String, String>)`, and `putEnvironment(String, String)` for one-shot process execution.
+`SimpleGMService` also supports `setGMPath(String)` / `setGMPath(Path)`, `getGraphicsMagickVersion()`, `setCommandTimeout(Duration)`, `setMaxOutputChars(int)`, `setEnvironment(Map<String, String>)`, and `putEnvironment(String, String)` for one-shot process execution.
 
 ### Process Resource Limits & Environment Forwarding
 
@@ -187,6 +187,25 @@ Extra environment variables configured on `GMConnectionPoolConfig` (or `SimpleGM
   - `IOException` — GraphicsMagick IO errors, matching both legacy (`].`) and modern GraphicsMagick (`1.3.49+`) error formats such as `Unable to open file (`, `Unable to access `, `Unable to read `, and `Unable to write `.
   - `GMException` — non-IO errors reported by GraphicsMagick via the fail sentinel.
   - `GMServiceException` — communication failures, unexpected EOF, command timeouts, exceeded `maxOutputChars`, or closed connections.
+
+### Executable Discovery (`GMService.findExecutable`)
+
+`GMService` provides zero-process filesystem discovery helpers to locate GraphicsMagick without spawning probe subprocesses:
+
+- `GMService.findExecutable()` — searches `PATH`, then standard Unix installation directories (`/opt/homebrew/bin/gm`, `/usr/local/bin/gm`, `/usr/bin/gm`, `/opt/local/bin/gm`) on non-Windows platforms.
+- `GMService.findExecutable(String... extraCandidates)` / `GMService.findExecutable(List<String> extraCandidates)` — checks `extraCandidates` first before falling back to `PATH` and standard Unix directories. Each candidate may be an executable file path, a directory containing `gm` (or `gm.exe` on Windows), or a bare executable name resolved against `PATH`. Blank, missing, or non-executable entries are skipped; null arrays, lists, or elements throw `NullPointerException`.
+
+Returns `Optional<Path>` (empty if not found), which can be passed directly to `GMConnectionPoolConfig.builder().gmPath(path)` or `setGMPath(path)`:
+
+```java
+Path gmPath = GMService.findExecutable("/custom/gm/bin/gm")
+        .orElseThrow(() -> new IllegalStateException("GraphicsMagick 'gm' not found"));
+GMConnectionPoolConfig config = GMConnectionPoolConfig.builder()
+        .gmPath(gmPath)
+        .build();
+```
+
+When `gmPath` is left at its default (`"gm"`), `GMProcessFactoryImpl` automatically falls back to `GMService.findExecutable()` if launching `"gm"` directly fails (for example, in IDEs or services whose `PATH` omits `/opt/homebrew/bin` or `/usr/local/bin`). Explicit non-default `gmPath` values never fall back.
 
 ### Operability, Health Checks & Metrics
 

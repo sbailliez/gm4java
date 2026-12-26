@@ -18,7 +18,11 @@ package org.gm4java.engine;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Defines the GraphicsMagick service interface.
@@ -131,5 +135,54 @@ public interface GMService extends GMExecutor, AutoCloseable {
      */
     @Override
     default void close() {
+    }
+
+    /**
+     * Locates the GraphicsMagick ({@code gm}) executable without spawning a subprocess.
+     * <p>
+     * Searches {@code PATH}, followed by standard Unix installation directories ({@code /opt/homebrew/bin/gm},
+     * {@code /usr/local/bin/gm}, {@code /usr/bin/gm}, {@code /opt/local/bin/gm}) on non-Windows platforms.
+     *
+     * @return the resolved executable path, or {@link Optional#empty()} if not found
+     */
+    static Optional<Path> findExecutable() {
+        return GMExecutableFinder.findExecutable(List.of());
+    }
+
+    /**
+     * Locates the GraphicsMagick ({@code gm}) executable without spawning a subprocess, checking
+     * {@code extraCandidates} first before falling back to {@code PATH} and standard Unix installation directories.
+     * <p>
+     * Each extra candidate may be an executable file path, a directory containing {@code gm} (or {@code gm.exe} on
+     * Windows), or a bare executable name resolved against {@code PATH}. Blank, missing, or non-executable candidates
+     * are skipped.
+     *
+     * @param extraCandidates
+     *            additional candidate paths, directories, or executable names to check first
+     * @return the resolved executable path, or {@link Optional#empty()} if not found
+     * @throws NullPointerException
+     *             if {@code extraCandidates} or any element is null
+     */
+    static Optional<Path> findExecutable(String... extraCandidates) {
+        Objects.requireNonNull(extraCandidates, "extraCandidates");
+        return GMExecutableFinder.findExecutable(Arrays.asList(extraCandidates));
+    }
+
+    /**
+     * Locates the GraphicsMagick ({@code gm}) executable without spawning a subprocess, checking
+     * {@code extraCandidates} first before falling back to {@code PATH} and standard Unix installation directories.
+     * <p>
+     * Each extra candidate may be an executable file path, a directory containing {@code gm} (or {@code gm.exe} on
+     * Windows), or a bare executable name resolved against {@code PATH}. Blank, missing, or non-executable candidates
+     * are skipped.
+     *
+     * @param extraCandidates
+     *            additional candidate paths, directories, or executable names to check first
+     * @return the resolved executable path, or {@link Optional#empty()} if not found
+     * @throws NullPointerException
+     *             if {@code extraCandidates} or any element is null
+     */
+    static Optional<Path> findExecutable(List<String> extraCandidates) {
+        return GMExecutableFinder.findExecutable(extraCandidates);
     }
 }

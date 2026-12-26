@@ -32,6 +32,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 
 /**
@@ -135,7 +136,10 @@ class SimpleGMServiceTest extends AbstractGMConnectionTest {
 
     @Test
     void setGMPath_chokes_onNullPath() {
-        assertThatThrownBy(() -> sut.setGMPath(null))
+        assertThatThrownBy(() -> sut.setGMPath((String) null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("gmPath");
+        assertThatThrownBy(() -> sut.setGMPath((Path) null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("gmPath");
     }
@@ -148,6 +152,11 @@ class SimpleGMServiceTest extends AbstractGMConnectionTest {
 
         assertThat(sut.getGMPath()).isEqualTo(expectedPath);
         verify(builder).buildFactory(eq(expectedPath), anyMap());
+
+        Path path = Path.of("/opt/homebrew/bin/gm");
+        sut.setGMPath(path);
+        assertThat(sut.getGMPath()).isEqualTo(path.toString());
+        verify(builder).buildFactory(eq(path.toString()), anyMap());
     }
 
     @Test

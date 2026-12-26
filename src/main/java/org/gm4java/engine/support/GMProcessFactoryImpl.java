@@ -15,17 +15,21 @@
  */
 package org.gm4java.engine.support;
 
+import org.gm4java.engine.GMService;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -65,22 +69,23 @@ class GMProcessFactoryImpl implements GMProcessFactory {
     private static final Pattern VERSION_LINE_PATTERN = Pattern.compile("^GraphicsMagick\\s+(\\S+)");
     private static final GMVersion VERSION_1_3_22 = new GMVersion(1, 3, 22);
 
-    private record DetectedFeatures(GMVersion version, boolean safeMode) {
+    private record DetectedFeatures(GMVersion version, boolean safeMode, String gmPath) {
     }
 
     private final ReaderWriterProcess.Factory factory;
     private final String gmPath;
     private final Map<String, String> environment;
     private final Duration versionTimeout;
+    private final Supplier<Optional<Path>> fallbackResolver;
     private final ReentrantLock detectionLock = new ReentrantLock();
     private volatile @Nullable DetectedFeatures features;
 
     GMProcessFactoryImpl(ReaderWriterProcess.Factory factory, String gmPath) {
-        this(factory, gmPath, Map.of(), DEFAULT_VERSION_TIMEOUT);
+        this(factory, gmPath, Map.of(), DEFAULT_VERSION_TIMEOUT, GMService::findExecutable);
     }
 
     GMProcessFactoryImpl(ReaderWriterProcess.Factory factory, String gmPath, Map<String, String> environment) {
-        this(factory, gmPath, environment, DEFAULT_VERSION_TIMEOUT);
+        this(factory, gmPath, environment, DEFAULT_VERSION_TIMEOUT, GMService::findExecutable);
     }
 
     GMProcessFactoryImpl(
@@ -88,10 +93,20 @@ class GMProcessFactoryImpl implements GMProcessFactory {
             String gmPath,
             Map<String, String> environment,
             Duration versionTimeout) {
+        this(factory, gmPath, environment, versionTimeout, GMService::findExecutable);
+    }
+
+    GMProcessFactoryImpl(
+            ReaderWriterProcess.Factory factory,
+            String gmPath,
+            Map<String, String> environment,
+            Duration versionTimeout,
+            Supplier<Optional<Path>> fallbackResolver) {
         this.factory = Objects.requireNonNull(factory, "factory");
         this.gmPath = Objects.requireNonNull(gmPath, "gmPath");
         this.environment = Map.copyOf(Objects.requireNonNull(environment, "environment"));
         this.versionTimeout = Objects.requireNonNull(versionTimeout, "versionTimeout");
+        this.fallbackResolver = Objects.requireNonNull(fallbackResolver, "fallbackResolver");
     }
 
     @Override
@@ -110,7 +125,7 @@ class GMProcessFactoryImpl implements GMProcessFactory {
         String token = UUID.randomUUID().toString().replace("-", "");
         String passSentinel = PASS_PREFIX + token + SENTINEL_SUFFIX;
         String failSentinel = FAIL_PREFIX + token + SENTINEL_SUFFIX;
-        String[] gmCommand = buildGMCommand(gmPath, detected.safeMode(), passSentinel, failSentinel);
+        String[] gmCommand = buildGMCommand(detected.gmPath(), detected.safeMode(), passSentinel, failSentinel);
         return factory.getProcess(environment, passSentinel, failSentinel, gmCommand);
     }
 
@@ -156,28 +171,51 @@ class GMProcessFactoryImpl implements GMProcessFactory {
             if (current != null) {
                 return current;
             }
-            ReaderWriterProcess proc = factory.getProcess(
-                    environment, Constants.GM_PASS, Constants.GM_FAIL, gmPath, "version");
+            String effectivePath = gmPath;
+            ReaderWriterProcess proc;
+            try {
+                proc = startVersionProcess(effectivePath);
+            } catch (IOException firstError) {
+                if (!Constants.DEFAULT_GM_PATH.equals(gmPath)) {
+                    throw firstError;
+                }
+                Optional<Path> fallback = fallbackResolver.get();
+                if (fallback.isEmpty()) {
+                    throw firstError;
+                }
+                String fallbackPath = fallback.get().toString();
+                if (fallbackPath.equals(gmPath)) {
+                    throw firstError;
+                }
+                try {
+                    proc = startVersionProcess(fallbackPath);
+                    effectivePath = fallbackPath;
+                } catch (IOException fallbackError) {
+                    firstError.addSuppressed(fallbackError);
+                    throw firstError;
+                }
+            }
+            final ReaderWriterProcess targetProc = proc;
             AtomicInteger state = new AtomicInteger(STATE_RUNNING);
             ScheduledFuture<?> timeoutTask = BasicGMConnection.scheduleDestroy(versionTimeout, () -> {
                 if (state.compareAndSet(STATE_RUNNING, STATE_TIMED_OUT)) {
-                    Thread.ofVirtual().name("gm4java-version-destroy").start(proc::destroy);
+                    Thread.ofVirtual().name("gm4java-version-destroy").start(targetProc::destroy);
                 }
             });
             // Version output typically begins with:
             // GraphicsMagick 1.3.49 2026-10-08 Q16 http://www.GraphicsMagick.org/
             try {
-                GMVersion version = readVersion(proc);
+                GMVersion version = readVersion(proc, effectivePath);
                 if (!state.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
-                    throw new IOException("Timed out detecting GraphicsMagick version for '" + gmPath + "'");
+                    throw new IOException("Timed out detecting GraphicsMagick version for '" + effectivePath + "'");
                 }
                 boolean safeMode = version.compareTo(VERSION_1_3_22) < 0;
-                current = new DetectedFeatures(version, safeMode);
+                current = new DetectedFeatures(version, safeMode, effectivePath);
                 features = current;
                 return current;
             } catch (IOException e) {
                 if (!state.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
-                    throw new IOException("Timed out detecting GraphicsMagick version for '" + gmPath + "'", e);
+                    throw new IOException("Timed out detecting GraphicsMagick version for '" + effectivePath + "'", e);
                 }
                 throw e;
             } finally {
@@ -189,7 +227,11 @@ class GMProcessFactoryImpl implements GMProcessFactory {
         }
     }
 
-    private GMVersion readVersion(ReaderWriterProcess proc) throws IOException {
+    private ReaderWriterProcess startVersionProcess(String path) throws IOException {
+        return factory.getProcess(environment, Constants.GM_PASS, Constants.GM_FAIL, path, "version");
+    }
+
+    private GMVersion readVersion(ReaderWriterProcess proc, String effectivePath) throws IOException {
         String firstNonBlank = null;
         for (int i = 0; i < MAX_VERSION_SCAN_LINES; i++) {
             String line = proc.getReader().readLine();
@@ -209,15 +251,15 @@ class GMProcessFactoryImpl implements GMProcessFactory {
                     return GMVersion.parse(matcher.group(1));
                 } catch (IllegalArgumentException e) {
                     throw new IOException(String.format(
-                            "Could not parse GraphicsMagick version from '%s version': %s", gmPath, trimmed), e);
+                            "Could not parse GraphicsMagick version from '%s version': %s", effectivePath, trimmed), e);
                 }
             }
         }
         if (firstNonBlank == null) {
             throw new IOException(String.format(
-                    "Could not detect your GraphicsMagick version, is '%s' in PATH?", gmPath));
+                    "Could not detect your GraphicsMagick version, is '%s' in PATH?", effectivePath));
         }
         throw new IOException(String.format(
-                "Unexpected output from '%s version': %s", gmPath, firstNonBlank));
+                "Unexpected output from '%s version': %s", effectivePath, firstNonBlank));
     }
 }

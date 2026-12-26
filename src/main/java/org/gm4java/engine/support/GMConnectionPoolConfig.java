@@ -539,6 +539,16 @@ public class GMConnectionPoolConfig {
     }
 
     /**
+     * Sets the path to GraphicsMagick executable.
+     *
+     * @param gmPath
+     *            the path for the {@code gm} executable
+     */
+    public void setGMPath(final Path gmPath) {
+        setGMPath(Objects.requireNonNull(gmPath, "gmPath").toString());
+    }
+
+    /**
      * Gets the number of times a GraphicsMagick process can be used to execute commands before it gets evicted and
      * destroyed. A non-positive value disables this feature.
      *
@@ -857,6 +867,11 @@ public class GMConnectionPoolConfig {
         }
 
         public Builder gmPath(String gmPath) {
+            target.setGMPath(gmPath);
+            return this;
+        }
+
+        public Builder gmPath(Path gmPath) {
             target.setGMPath(gmPath);
             return this;
         }

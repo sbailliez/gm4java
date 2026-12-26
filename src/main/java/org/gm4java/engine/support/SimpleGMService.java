@@ -22,6 +22,7 @@ import org.gm4java.engine.GMServiceException;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -80,6 +81,16 @@ public class SimpleGMService implements GMService {
         synchronized (configLock) {
             this.factory = builder.buildFactory(gmPath, this.environment);
         }
+    }
+
+    /**
+     * Sets the path to GraphicsMagick executable.
+     *
+     * @param gmPath
+     *            the path to GraphicsMagick executable
+     */
+    public void setGMPath(Path gmPath) {
+        setGMPath(Objects.requireNonNull(gmPath, "gmPath").toString());
     }
 
     /**
