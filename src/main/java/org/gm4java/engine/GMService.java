@@ -15,46 +15,42 @@
  */
 package org.gm4java.engine;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.util.List;
-
-import javax.annotation.Nonnull;
 
 /**
  * Defines the GraphicsMagick service interface.
  * <p>
  * Implementations of this interface must ensure all the methods defined in this interface are thread safe.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
-public interface GMService extends GMExecutor {
+public interface GMService extends GMExecutor, AutoCloseable {
     /**
-     * Executes the GraphisMagick command and return the result.
+     * Executes the GraphicsMagick command and return the result.
      * <p>
      * This is a convenient method to {@link #getConnection() get the connection},
      * {@link GMConnection#execute(String, String...) execute} the command once and {@link GMConnection#close() close}
      * it. It is functionally equivalent to code below, but actual implementation may optimize this for better
      * efficiency.
-     * 
-     * <pre>
-     * final GMConnection connection = gmService.getConnection();
-     * try {
+     *
+     * <pre>{@code
+     * try (GMConnection connection = gmService.getConnection()) {
      *     return connection.execute(command, argument1, argument2, ...);
-     * } finally {
-     *     connection.close();
      * }
-     * </pre>
+     * }</pre>
      * <p>
      * This method is thread safe.
-     * 
+     *
      * @param command
      *            the command to be executed
      * @param arguments
      *            arguments of the command.
      * @return the output from GraphicsMagick as the result of executing the command
      * @throws NullPointerException
-     *             when command is null
+     *             when command or any argument element is null
      * @throws IOException
      *             when GM encounter IO error executing the command
      * @throws GMException
@@ -63,7 +59,8 @@ public interface GMService extends GMExecutor {
      *             when there is error communicating with the underlying GraphicsMagick process
      */
     @Override
-    String execute(@Nonnull String command, String... arguments) throws IOException, GMException, GMServiceException;
+    String execute(String command, String @Nullable ... arguments)
+            throws IOException, GMException, GMServiceException;
 
     /**
      * Executes the command using the underlying GraphicsMagick process. GraphicsMagick command and its arguments are
@@ -72,23 +69,20 @@ public interface GMService extends GMExecutor {
      * This is a convenient method to {@link #getConnection() get the connection}, {@link GMConnection#execute(List)
      * execute} the command once and {@link GMConnection#close() close} it. It is functionally equivalent to code below,
      * but actual implementation may optimize this for better efficiency.
-     * 
-     * <pre>
-     * final GMConnection connection = gmService.getConnection();
-     * try {
+     *
+     * <pre>{@code
+     * try (GMConnection connection = gmService.getConnection()) {
      *     return connection.execute(command);
-     * } finally {
-     *     connection.close();
      * }
-     * </pre>
+     * }</pre>
      * <p>
      * This method is thread safe.
-     * 
+     *
      * @param command
      *            the command and arguments to be executed
      * @return the output from GraphicsMagick as the result of executing the command
      * @throws NullPointerException
-     *             when command is null
+     *             when command or any command element is null
      * @throws IllegalArgumentException
      *             when command is an empty list.
      * @throws IOException
@@ -100,18 +94,26 @@ public interface GMService extends GMExecutor {
      * @see #execute(String, String...)
      */
     @Override
-    String execute(@Nonnull List<String> command) throws IOException, GMException, GMServiceException;
+    String execute(List<String> command) throws IOException, GMException, GMServiceException;
 
     /**
      * Gets an instance of {@link GMConnection}. Depends on the implementation, the instance can be newly created or
      * from a pool.
      * <p>
      * This method is thread safe.
-     * 
+     *
      * @return an instance of {@linkplain GMConnection}
      * @throws GMServiceException
      *             when communicate error occurs between the physical GraphicsMagick process.
      */
-    @Nonnull
     GMConnection getConnection() throws GMServiceException;
+
+    /**
+     * Releases any resources held by this service (such as pooled GraphicsMagick processes).
+     * <p>
+     * The default implementation does nothing.
+     */
+    @Override
+    default void close() {
+    }
 }

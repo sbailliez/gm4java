@@ -15,39 +15,37 @@
  */
 package org.gm4java.engine.support;
 
-import static org.hamcrest.MatcherAssert.*;
-import static org.hamcrest.Matchers.*;
-import static org.mockito.Mockito.*;
-
-import edu.umd.cs.findbugs.annotations.SuppressWarnings;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import org.gm4java.engine.GMServiceException;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
-import org.mockito.invocation.InvocationOnMock;
-import org.mockito.stubbing.Answer;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Writer;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Test cases for {@link GMConnectionPool}.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
-public class GMConnectionPoolTest {
-    private static final String READER_WRITER_PROCESS_FAILURE = "Something bad happended";
+@ExtendWith(MockitoExtension.class)
+class GMConnectionPoolTest {
+    private static final String READER_WRITER_PROCESS_FAILURE = "Something bad happened";
+    private static final String GM_COMMAND = "convert something";
 
-    @Rule
-    public ExpectedException exception = ExpectedException.none();
     @Mock
     private Writer writer;
     @Mock
@@ -59,112 +57,119 @@ public class GMConnectionPoolTest {
     @Mock
     private GMProcessFactory.Builder builder;
 
-    private final String gmCommand = "convert something";
     private GMConnectionPoolConfig config;
-
     private GMConnectionPool sut;
 
-    @Before
-    public void setup() throws Exception {
+    @BeforeEach
+    void setup() throws Exception {
         config = new GMConnectionPoolConfig();
 
-        MockitoAnnotations.initMocks(this);
-        when(reader.readLine()).thenReturn("OK");
-        when(process.getWriter()).thenReturn(writer);
-        when(process.getReader()).thenReturn(reader);
-        final ArgumentCaptor<String> gmPathCaptor = ArgumentCaptor.forClass(String.class);
-        when(builder.buildFactory(gmPathCaptor.capture())).thenReturn(factory);
-        when(factory.getProcess()).thenReturn(process);
-        when(factory.getGMPath()).then(new Answer<String>() {
-            @Override
-            public String answer(InvocationOnMock invocation) throws Throwable {
-                return gmPathCaptor.getValue();
-            }
-        });
+        lenient().when(reader.readLine()).thenReturn("OK");
+        lenient().when(process.getWriter()).thenReturn(writer);
+        lenient().when(process.getReader()).thenReturn(reader);
+        lenient().when(process.isAlive()).thenReturn(true);
+        ArgumentCaptor<String> gmPathCaptor = ArgumentCaptor.forClass(String.class);
+        lenient().when(builder.buildFactory(gmPathCaptor.capture())).thenReturn(factory);
+        lenient().when(factory.getProcess()).thenReturn(process);
+        lenient().when(factory.getGMPath()).thenAnswer(invocation -> gmPathCaptor.getValue());
+
         sut = new GMConnectionPool(config);
         sut.setProcessFactoryBuilder(builder);
     }
 
-    @After
-    public void teardown() throws Exception {
-        sut.close();
+    @AfterEach
+    void teardown() {
+        if (sut != null) {
+            sut.close();
+        }
     }
 
     @Test
-    @SuppressWarnings("NP_NONNULL_PARAM_VIOLATION")
-    public void constructor_chokes_onNullConfig() throws Exception {
-        exception.expect(NullPointerException.class);
-        exception.expectMessage("config");
-
-        new GMConnectionPool(null);
+    void constructor_chokes_onNullConfig() {
+        assertThatThrownBy(() -> new GMConnectionPool(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("config");
     }
 
     @Test
-    public void borrowObject_chokes_whenCreateReaderWriterFails() throws Exception {
+    void borrowObject_chokes_whenCreateReaderWriterFails() throws Exception {
         when(factory.getProcess()).thenThrow(new IOException(READER_WRITER_PROCESS_FAILURE));
 
-        exception.expect(GMServiceException.class);
-        exception.expectMessage(READER_WRITER_PROCESS_FAILURE);
-
-        sut.borrowObject();
+        assertThatThrownBy(() -> sut.borrowObject())
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining(READER_WRITER_PROCESS_FAILURE);
     }
 
     @Test
-    public void borrowObject_propagatesRuntimeException() throws Exception {
+    void borrowObject_propagatesRuntimeException() throws Exception {
         when(factory.getProcess()).thenThrow(new NullPointerException(READER_WRITER_PROCESS_FAILURE));
 
-        exception.expect(NullPointerException.class);
-        exception.expectMessage(READER_WRITER_PROCESS_FAILURE);
-
-        sut.borrowObject();
+        assertThatThrownBy(() -> sut.borrowObject())
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining(READER_WRITER_PROCESS_FAILURE);
     }
 
     @Test
-    public void borrowObject_doesNotReturnUnhealthyConnection() throws Exception {
+    void borrowObject_doesNotReturnUnhealthyConnection() throws Exception {
         when(reader.readLine()).thenThrow(new IOException(READER_WRITER_PROCESS_FAILURE));
         PooledGMConnection connection = sut.borrowObject();
-        try {
-            connection.execute(gmCommand);
-            // SUPPRESS CHECKSTYLE EmptyBlock BECAUSE test
-        } catch (GMServiceException e) {
-        }
-        sut.returnObject(connection);
+        assertThatThrownBy(() -> connection.execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);
+        sut.releaseObject(connection);
 
         PooledGMConnection connection2 = sut.borrowObject();
 
-        assertThat(connection2, not(is(connection)));
-        connection2.ensureHealthy(); // should not throw exception
+        assertThat(connection2).isNotSameAs(connection);
+        connection2.ensureHealthy();
     }
 
     @Test
-    public void setEvictAfterNumberOfUse_limitsTheUseOfConnection() throws Exception {
+    void setEvictAfterNumberOfUse_limitsTheUseOfConnection() throws Exception {
         PooledGMConnection connection = sut.borrowObject();
-        final int limit = 5;
+        int limit = 5;
         sut.setEvictAfterNumberOfUse(limit);
-        // execute it limit+1 times
-        for (int i = 0; i <= limit; i++)
-            connection.execute(gmCommand);
-        sut.returnObject(connection);
+        for (int i = 0; i <= limit; i++) {
+            connection.execute(GM_COMMAND);
+        }
+        sut.releaseObject(connection);
 
         PooledGMConnection connection2 = sut.borrowObject();
 
-        assertThat(connection2, not(is(connection)));
-        connection2.ensureHealthy(); // should not throw exception
+        assertThat(connection2).isNotSameAs(connection);
+        connection2.ensureHealthy();
     }
 
     @Test
-    public void borrowObject_reusesObjectReturnedToPool() throws Exception {
+    void pingValidation_doesNotCountTowardEvictAfterNumberOfUse() throws Exception {
+        sut.setTestOnBorrow(true);
+        sut.setTestOnReturn(true);
+        sut.setEvictAfterNumberOfUse(2);
+
+        PooledGMConnection connection = sut.borrowObject();
+        connection.execute(GM_COMMAND);
+        sut.releaseObject(connection);
+
+        PooledGMConnection reused = sut.borrowObject();
+        assertThat(reused).isSameAs(connection);
+        reused.execute(GM_COMMAND);
+        sut.releaseObject(reused);
+
+        PooledGMConnection stillHealthy = sut.borrowObject();
+        assertThat(stillHealthy).isSameAs(connection);
+    }
+
+    @Test
+    void borrowObject_reusesObjectReturnedToPool() throws Exception {
         PooledGMConnection connection = sut.borrowObject();
         sut.returnObject(connection);
 
         PooledGMConnection connection2 = sut.borrowObject();
 
-        assertThat(connection2, is(connection));
+        assertThat(connection2).isSameAs(connection);
     }
 
     @Test
-    public void setTestOnX_noEffect_whenOff() throws Exception {
-        when(reader.readLine()).thenThrow(new IOException(READER_WRITER_PROCESS_FAILURE));
+    void setTestOnX_noEffect_whenOff() throws Exception {
+        lenient().when(reader.readLine()).thenThrow(new IOException(READER_WRITER_PROCESS_FAILURE));
         sut.setTestOnBorrow(false);
         sut.setTestOnReturn(false);
 
@@ -172,11 +177,11 @@ public class GMConnectionPoolTest {
         sut.returnObject(connection);
         PooledGMConnection connection2 = sut.borrowObject();
 
-        assertThat(connection2, is(connection));
+        assertThat(connection2).isSameAs(connection);
     }
 
     @Test
-    public void setTestOnBorrow_removesTestFailedConnection() throws Exception {
+    void setTestOnBorrow_removesTestFailedConnection() throws Exception {
         when(reader.readLine()).thenReturn("OK", "NG", "OK");
         sut.setTestOnBorrow(true);
 
@@ -184,11 +189,11 @@ public class GMConnectionPoolTest {
         sut.returnObject(connection);
         PooledGMConnection connection2 = sut.borrowObject();
 
-        assertThat(connection2, not(is(connection)));
+        assertThat(connection2).isNotSameAs(connection);
     }
 
     @Test
-    public void setTestOnReturn_removesTestFailedConnection() throws Exception {
+    void setTestOnReturn_removesTestFailedConnection() throws Exception {
         when(reader.readLine()).thenReturn("NG", "OK");
         sut.setTestOnReturn(true);
 
@@ -196,55 +201,85 @@ public class GMConnectionPoolTest {
         sut.returnObject(connection);
         PooledGMConnection connection2 = sut.borrowObject();
 
-        assertThat(connection2, not(is(connection)));
+        assertThat(connection2).isNotSameAs(connection);
     }
 
     @Test
-    @SuppressWarnings("NP_NONNULL_PARAM_VIOLATION")
-    public void setGMPath_chokes_onNullPath() throws Exception {
-        exception.expect(NullPointerException.class);
-        exception.expectMessage("gmPath");
+    void borrowObject_evictsConnectionWhoseProcessDied() throws Exception {
+        ReaderWriterProcess deadProcess = mock(ReaderWriterProcess.class);
+        ReaderWriterProcess aliveProcess = mock(ReaderWriterProcess.class);
+        when(deadProcess.isAlive()).thenReturn(true, false);
+        when(aliveProcess.isAlive()).thenReturn(true);
+        when(factory.getProcess()).thenReturn(deadProcess, aliveProcess);
 
-        sut.setGMPath(null);
+        PooledGMConnection connection = sut.borrowObject();
+        sut.returnObject(connection);
+
+        PooledGMConnection replacement = sut.borrowObject();
+
+        assertThat(replacement).isNotSameAs(connection);
+        verify(deadProcess).destroy();
     }
 
     @Test
-    public void setGMPath_changesCommandSendtoGM() throws Exception {
-        final String gmPath = "random string";
+    void setGMPath_chokes_onNullPath() {
+        assertThatThrownBy(() -> sut.setGMPath(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("gmPath");
+    }
+
+    @Test
+    void setGMPath_changesCommandSentToGM() throws Exception {
+        String gmPath = "random string";
         sut.setGMPath(gmPath);
 
         sut.borrowObject();
 
-        assertThat(sut.getGMPath(), is(gmPath));
+        assertThat(sut.getGMPath()).isEqualTo(gmPath);
         verify(builder).buildFactory(gmPath);
     }
 
     @Test
-    public void close_destories_allProcesses() throws Exception {
-        final int processCount = 3;
+    @SuppressWarnings("deprecation")
+    void config_mapsWhenExhaustedActionToPool2() {
+        GMConnectionPoolConfig failConfig = new GMConnectionPoolConfig();
+        failConfig.setWhenExhaustedAction(WhenExhaustedAction.FAIL);
+        assertThat(failConfig.toPool2Config().getBlockWhenExhausted()).isFalse();
+
+        GMConnectionPoolConfig blockConfig = new GMConnectionPoolConfig();
+        blockConfig.setWhenExhaustedAction(WhenExhaustedAction.BLOCK);
+        assertThat(blockConfig.toPool2Config().getBlockWhenExhausted()).isTrue();
+
+        GMConnectionPoolConfig growConfig = new GMConnectionPoolConfig();
+        growConfig.setMaxActive(2);
+        growConfig.setWhenExhaustedAction(WhenExhaustedAction.GROW);
+        assertThat(growConfig.toPool2Config().getBlockWhenExhausted()).isFalse();
+        assertThat(growConfig.toPool2Config().getMaxTotal()).isEqualTo(-1);
+    }
+
+    @Test
+    void close_destroysAllProcesses() throws Exception {
+        int processCount = 3;
         PooledGMConnection[] pooled = new PooledGMConnection[processCount];
-        final ReaderWriterProcess[] processes = new ReaderWriterProcess[processCount];
+        ReaderWriterProcess[] processes = new ReaderWriterProcess[processCount];
         for (int i = 0; i < processCount; i++) {
             processes[i] = mock(ReaderWriterProcess.class);
+            when(processes[i].isAlive()).thenReturn(true);
         }
-        when(factory.getProcess()).then(new Answer<ReaderWriterProcess>() {
-            int processIndex = 0;
+        AtomicInteger index = new AtomicInteger();
+        when(factory.getProcess()).thenAnswer(invocation -> processes[index.getAndIncrement()]);
 
-            @Override
-            public ReaderWriterProcess answer(InvocationOnMock invocation) throws Throwable {
-                if (processes[processIndex] == null) throw new IOException(READER_WRITER_PROCESS_FAILURE);
-                return processes[processIndex++];
-            }
-
-        });
-        for (int i = 0; i < processCount; i++)
+        for (int i = 0; i < processCount; i++) {
             pooled[i] = sut.borrowObject();
-        for (int i = 0; i < processCount; i++)
+        }
+        for (int i = 0; i < processCount; i++) {
             sut.returnObject(pooled[i]);
+        }
 
         sut.close();
 
-        for (int i = 0; i < processCount; i++)
+        for (int i = 0; i < processCount; i++) {
             verify(processes[i]).destroy();
+        }
     }
 }

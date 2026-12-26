@@ -16,11 +16,9 @@
 package org.gm4java.engine;
 
 /**
- * 
  * Indicates error communicating with the GraphicsMagick process.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
 public class GMServiceException extends Exception {
 
@@ -28,7 +26,7 @@ public class GMServiceException extends Exception {
 
     /**
      * Constructs a new exception with given message.
-     * 
+     *
      * @param message
      *            the detailed message of the exception.
      */
@@ -38,7 +36,7 @@ public class GMServiceException extends Exception {
 
     /**
      * Constructs a new exception with given message and cause.
-     * 
+     *
      * @param message
      *            the detailed message of the exception.
      * @param cause

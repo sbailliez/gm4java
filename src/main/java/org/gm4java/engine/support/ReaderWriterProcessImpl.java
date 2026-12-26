@@ -26,39 +26,50 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
-
-import javax.annotation.Nonnull;
+import java.lang.ref.Cleaner;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 
  * Implementation of {@link ReaderWriterProcess}.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
 class ReaderWriterProcessImpl implements ReaderWriterProcess {
-    public static final Factory FACTORY = new Factory() {
-        @Override
-        @Nonnull
-        public ReaderWriterProcess getProcess(@Nonnull String... command) throws IOException {
-            return new ReaderWriterProcessImpl(command);
-        }
-    };
+    /** Default factory creating {@link ReaderWriterProcessImpl} instances. */
+    public static final Factory FACTORY = ReaderWriterProcessImpl::new;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ReaderWriterProcessImpl.class);
+    private static final Cleaner CLEANER = Cleaner.create();
+    private static final long GRACEFUL_DESTROY_TIMEOUT_MILLIS = 500L;
+
     private final Process process;
-    private final OutputStream outputStream;
-    private final InputStream inputStream;
     private final BufferedReader reader;
     private final Writer writer;
+    private final Cleaner.Cleanable cleanable;
 
-    public ReaderWriterProcessImpl(@Nonnull String... command) throws IOException {
-        if (command == null) throw new NullPointerException("command");
-        process = new ProcessBuilder().command(command).redirectErrorStream(true).start();
-        outputStream = process.getOutputStream();
-        inputStream = process.getInputStream();
-        writer = new OutputStreamWriter(outputStream);
-        reader = new BufferedReader(new InputStreamReader(inputStream));
+    ReaderWriterProcessImpl(String... command) throws IOException {
+        this(startProcess(command));
+    }
+
+    ReaderWriterProcessImpl(Process process) {
+        this.process = Objects.requireNonNull(process, "process");
+        OutputStream outputStream = process.getOutputStream();
+        InputStream inputStream = process.getInputStream();
+        this.writer = new OutputStreamWriter(outputStream, StandardCharsets.UTF_8);
+        this.reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
+        CleanupState state = new CleanupState(process, outputStream, inputStream, writer, reader);
+        this.cleanable = CLEANER.register(this, state);
+    }
+
+    private static Process startProcess(String... command) throws IOException {
+        Objects.requireNonNull(command, "command");
+        if (command.length == 0) {
+            throw new IllegalArgumentException("command must not be empty");
+        }
+        return new ProcessBuilder(command).redirectErrorStream(true).start();
     }
 
     @Override
@@ -72,24 +83,72 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
     }
 
     @Override
+    public boolean isAlive() {
+        return process.isAlive();
+    }
+
+    @Override
     public void destroy() {
-        try {
-            quietlyClose(outputStream);
-            quietlyClose(inputStream);
-        } finally {
+        cleanable.clean();
+    }
+
+    private static final class CleanupState implements Runnable {
+        private final Process process;
+        private final OutputStream outputStream;
+        private final InputStream inputStream;
+        private final Writer writer;
+        private final BufferedReader reader;
+        private final AtomicBoolean destroyed = new AtomicBoolean();
+
+        private CleanupState(
+                Process process,
+                OutputStream outputStream,
+                InputStream inputStream,
+                Writer writer,
+                BufferedReader reader) {
+            this.process = process;
+            this.outputStream = outputStream;
+            this.inputStream = inputStream;
+            this.writer = writer;
+            this.reader = reader;
+        }
+
+        @Override
+        public void run() {
+            if (!destroyed.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                quietlyClose(writer);
+                quietlyClose(outputStream);
+                quietlyClose(reader);
+                quietlyClose(inputStream);
+            } finally {
+                terminateProcess();
+            }
+        }
+
+        private void terminateProcess() {
             process.destroy();
+            if (!process.isAlive()) {
+                return;
+            }
+            try {
+                if (!process.waitFor(GRACEFUL_DESTROY_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                process.destroyForcibly();
+            }
         }
-    }
 
-    private void quietlyClose(Closeable c) {
-        try {
-            c.close();
-        } catch (Exception e) {
-            LOGGER.debug(e.getMessage(), e);
+        private static void quietlyClose(Closeable closeable) {
+            try {
+                closeable.close();
+            } catch (Exception e) {
+                LOGGER.debug(e.getMessage(), e);
+            }
         }
-    }
-
-    protected void finalize() throws Throwable {
-        destroy();
     }
 }

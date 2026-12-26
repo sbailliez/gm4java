@@ -15,8 +15,10 @@
  */
 /**
  * Provide implementations of {@link org.gm4java.engine.GMService} and {@link org.gm4java.engine.GMConnection}.
- * 
+ *
  * @author Kenneth Xu
  */
+@NullMarked
 package org.gm4java.engine.support;
 
+import org.jspecify.annotations.NullMarked;

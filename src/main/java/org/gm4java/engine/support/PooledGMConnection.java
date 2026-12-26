@@ -17,61 +17,76 @@ package org.gm4java.engine.support;
 
 import org.gm4java.engine.GMException;
 import org.gm4java.engine.GMServiceException;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.List;
-
-import javax.annotation.Nonnull;
+import java.util.Objects;
 
 /**
  * Implementation of {@link org.gm4java.engine.GMConnection} that is used by {@link PooledGMService}.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
 class PooledGMConnection extends BasicGMConnection {
     private final GMConnectionPool pool;
     private int count;
-    private Throwable exception;
+    private @Nullable Throwable exception;
 
-    PooledGMConnection(@Nonnull GMConnectionPool pool) throws GMServiceException {
-        super(notNull(pool).createProcess());
+    PooledGMConnection(GMConnectionPool pool) throws GMServiceException {
+        super(Objects.requireNonNull(pool, "pool").createProcess(), pool.getCommandTimeout());
         this.pool = pool;
     }
 
     @Override
-    protected String execute(String command, @Nonnull List<String> arguments) throws IOException, GMException,
-            GMServiceException {
+    protected String execute(@Nullable String command, List<String> arguments)
+            throws IOException, GMException, GMServiceException {
         count++;
         try {
             return super.execute(command, arguments);
-        } catch (IOException e) {
+        } catch (IOException | GMException e) {
             throw e;
-        } catch (GMException e) {
-            throw e;
-        } catch (RuntimeException e) {
-            exception = e;
-            throw e;
-        } catch (GMServiceException e) {
-            exception = e;
-            throw e;
-        } catch (Error e) {
+        } catch (GMServiceException | RuntimeException | Error e) {
             exception = e;
             throw e;
         }
     }
 
+    /**
+     * Checks whether the underlying GraphicsMagick process responds to a {@code ping} without counting against
+     * {@code evictAfterNumberOfUse}.
+     *
+     * @return {@code true} if the process responded successfully
+     */
+    boolean ping() {
+        try {
+            super.execute("ping", List.of());
+            return true;
+        } catch (Exception e) {
+            exception = e;
+            return false;
+        }
+    }
+
+    boolean isHealthy() {
+        if (exception != null || !isAlive()) {
+            return false;
+        }
+        int limit = pool.getEvictAfterNumberOfUse();
+        return limit <= 0 || count <= limit;
+    }
+
     void ensureHealthy() throws GMServiceException {
-        if (exception != null) throw new GMServiceException(exception.getMessage(), exception);
+        if (exception != null) {
+            throw new GMServiceException(exception.getMessage(), exception);
+        }
+        if (!isAlive()) {
+            throw new GMServiceException("Underlying GraphicsMagick process is no longer alive.");
+        }
         int limit = pool.getEvictAfterNumberOfUse();
         if (limit > 0 && count > limit) {
             throw new GMServiceException(String.format(
                     "Instance is stale, executed %d commands which exceeded the %d limit.", count, limit));
         }
-    }
-
-    private static GMConnectionPool notNull(GMConnectionPool pool) {
-        if (pool == null) throw new NullPointerException("pool");
-        return pool;
     }
 }

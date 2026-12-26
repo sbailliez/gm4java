@@ -15,110 +15,26 @@
  */
 package org.gm4java.engine.support;
 
-import org.apache.commons.pool.impl.GenericObjectPool;
-//SUPPRESS CHECKSTYLE UnusedImport BECAUSE it is used in javadoc.
-import org.apache.commons.pool.PoolableObjectFactory;
-// SUPPRESS CHECKSTYLE UnusedImport BECAUSE it is used in javadoc.
+import org.apache.commons.pool2.PooledObjectFactory;
+import org.apache.commons.pool2.impl.GenericObjectPool;
+import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.gm4java.engine.GMConnection;
 
+import java.time.Duration;
+import java.util.Objects;
+
 /**
- * Configuration of PooledGMService that provides a number of configuration parameters.
- * <ul>
- * <li>
- * {@link #setMaxActive <i>maxActive</i>} controls the maximum number of GM connections that can be allocated by the
- * pool (checked out to clients, or idle awaiting checkout) at a given time. When non-positive, there is no limit to the
- * number of GM connections that can be managed by the pool at one time. When {@link #setMaxActive <i>maxActive</i>} is
- * reached, the pool is said to be exhausted. The default setting for this parameter is 8.</li>
- * <li>
- * {@link #setMaxIdle <i>maxIdle</i>} controls the maximum number of GM connections that can sit idle in the pool at any
- * time. When negative, there is no limit to the number of GM connections that may be idle at one time. The default
- * setting for this parameter is 8.</li>
- * <li>
- * {@link #setWhenExhaustedAction <i>whenExhaustedAction</i>} specifies the behavior of the
- * {@link PooledGMService#getConnection()} method when the pool is exhausted:
- * <ul>
- * <li>
- * When {@link #setWhenExhaustedAction <i>whenExhaustedAction</i>} is {@link WhenExhaustedAction#FAIL},
- * {@link PooledGMService#getConnection()} will throw a {@link java.util.NoSuchElementException}</li>
- * <li>
- * When {@link #setWhenExhaustedAction <i>whenExhaustedAction</i>} is {@link WhenExhaustedAction#GROW},
- * {@link PooledGMService#getConnection()} will create a new GM connection and return it (essentially making
- * {@link #setMaxActive <i>maxActive</i>} meaningless.)</li>
- * <li>
- * When {@link #setWhenExhaustedAction <i>whenExhaustedAction</i>} is {@link WhenExhaustedAction#BLOCK},
- * {@link PooledGMService#getConnection()} will block (invoke {@link Object#wait()}) until a new or idle GM connection
- * is available. If a positive {@link #setMaxWait <i>maxWait</i>} value is supplied, then
- * {@link PooledGMService#getConnection()} will block for at most that many milliseconds, after which a
- * {@link java.util.NoSuchElementException} will be thrown. If {@link #setMaxWait <i>maxWait</i>} is non-positive, the
- * {@link PooledGMService#getConnection()} method will block indefinitely.</li>
- * </ul>
- * The default <code>whenExhaustedAction</code> setting is {@link WhenExhaustedAction#BLOCK} and the default
- * <code>maxWait</code> setting is -1. By default, therefore, {@link PooledGMService#getConnection()} will block
- * indefinitely until an idle instance becomes available.</li>
- * <li>
- * When {@link #setTestOnGet <i>testOnGet</i>} is set, the pool will attempt to validate each GM connection before it is
- * returned from the {@link PooledGMService#getConnection()} method. (Using the provided factory's
- * {@link PoolableObjectFactory#validateObject} method.) Objects that fail to validate will be dropped from the pool,
- * and a different GM connection will be returned. The default setting for this parameter is <code>false.</code></li>
- * <li>
- * When {@link #setTestOnReturn <i>testOnReturn</i>} is set, the pool will attempt to validate each GM connection before
- * it is returned to the pool in the {@link GenericObjectPool#returnObject} method. (Using the provided factory's
- * {@link PoolableObjectFactory#validateObject} method.) Objects that fail to validate will be dropped from the pool.
- * The default setting for this parameter is <code>false.</code></li>
- * </ul>
+ * Configuration of {@link PooledGMService} backed by Apache Commons Pool 2 ({@link GenericObjectPoolConfig}).
  * <p>
- * Optionally, one may configure the pool to examine and possibly evict GM connections as they sit idle in the pool and
- * to ensure that a minimum number of idle GM connections are available. This is performed by an
- * "idle GM connection eviction" thread, which runs asynchronously. Caution should be used when configuring this
- * optional feature. Eviction runs contend with client threads for access to GM connections in the pool, so if they run
- * too frequently performance issues may result. The idle GM connection eviction thread may be configured using the
- * following attributes:
- * <ul>
- * <li>
- * {@link #setTimeBetweenEvictionRunsMillis <i>timeBetweenEvictionRunsMillis</i>} indicates how long the eviction thread
- * should sleep before "runs" of examining idle GM connections. When non-positive, no eviction thread will be launched.
- * The default setting for this parameter is -1 (i.e., idle GM connection eviction is disabled by default).</li>
- * <li>
- * {@link #setMinEvictableIdleTimeMillis <i>minEvictableIdleTimeMillis</i>} specifies the minimum amount of time that an
- * GM connection may sit idle in the pool before it is eligible for eviction due to idle time. When non-positive, no GM
- * connection will be dropped from the pool due to idle time alone. This setting has no effect unless
- * <code>timeBetweenEvictionRunsMillis &gt; 0.</code> The default setting for this parameter is 30 minutes.</li>
- * <li>
- * {@link #setTestWhileIdle <i>testWhileIdle</i>} indicates whether or not idle GM connections should be validated using
- * the factory's {@link PoolableObjectFactory#validateObject} method. Objects that fail to validate will be dropped from
- * the pool. This setting has no effect unless <code>timeBetweenEvictionRunsMillis &gt; 0.</code> The default setting for
- * this parameter is <code>false.</code></li>
- * <li>
- * {@link #setSoftMinEvictableIdleTimeMillis <i>softMinEvictableIdleTimeMillis</i>} specifies the minimum amount of time
- * a GM connection may sit idle in the pool before it is eligible for eviction by the idle GM connection evictor (if
- * any), with the extra condition that at least "minIdle" GM connection instances remain in the pool. When non-positive,
- * no GM connection will be evicted from the pool due to idle time alone. This setting has no effect unless
- * <code>timeBetweenEvictionRunsMillis &gt; 0.</code> and it is superceded by {@link #setMinEvictableIdleTimeMillis
- * <i>minEvictableIdleTimeMillis</i>} (that is, if <code>minEvictableIdleTimeMillis</code> is positive, then
- * <code>softMinEvictableIdleTimeMillis</code> is ignored). The default setting for this parameter is -1 (disabled).</li>
- * <li>
- * {@link #setNumTestsPerEvictionRun <i>numTestsPerEvictionRun</i>} determines the number of GM connections examined in
- * each run of the idle GM connection evictor. This setting has no effect unless
- * <code>timeBetweenEvictionRunsMillis &gt; 0.</code> The default setting for this parameter is 3.</li>
- * </ul>
- * <p>
- * The pool can be configured to behave as a LIFO queue with respect to idle GM connections - always returning the most
- * recently used GM connection from the pool, or as a FIFO queue, where {@link PooledGMService#getConnection()} always
- * returns the oldest GM connection in the idle GM connection pool.
- * <ul>
- * <li>
- * {@link #setLifo <i>lifo</i>} determines whether or not the pool returns idle GM connections in last-in-first-out
- * order. The default setting for this parameter is <code>true.</code></li>
- * </ul>
- * <p>
- * 
+ * Existing millisecond-based getters and setters are preserved for compatibility alongside {@link Duration}-based
+ * alternatives.
+ *
  * @author Kenneth Xu
- * 
  */
 public class GMConnectionPoolConfig {
 
     /**
-     * Default path to GraphcisMagick executable.
+     * Default path to GraphicsMagick executable.
      */
     public static final String DEFAULT_GM_PATH = Constants.DEFAULT_GM_PATH;
 
@@ -128,356 +44,430 @@ public class GMConnectionPoolConfig {
      */
     public static final int DEFAULT_EVICT_AFTER_NUMBER_OF_USE = 0;
 
-    private final GenericObjectPool.Config config = new GenericObjectPool.Config();
-
+    private final GenericObjectPoolConfig<PooledGMConnection> config = new GenericObjectPoolConfig<>();
+    private WhenExhaustedAction whenExhaustedAction = WhenExhaustedAction.BLOCK;
     private String gmPath = DEFAULT_GM_PATH;
-
     private int evictAfterNumberOfUse = DEFAULT_EVICT_AFTER_NUMBER_OF_USE;
+    private Duration commandTimeout = Duration.ZERO;
+
+    /**
+     * Creates a new configuration with default settings (JMX disabled by default).
+     */
+    public GMConnectionPoolConfig() {
+        config.setJmxEnabled(false);
+    }
 
     /**
      * Returns the maximum number of {@link GMConnection}s that can be allocated by the pool (checked out to clients, or
-     * idle awaiting checkout) at a given time. When non-positive, there is no limit to the number of
+     * idle awaiting checkout) at a given time. When negative, there is no limit to the number of
      * {@link GMConnection}s that can be managed by the pool at one time.
-     * 
+     *
      * @return the cap on the total number of {@link GMConnection} instances managed by the pool.
      * @see #setMaxActive
      */
     public int getMaxActive() {
-        return config.maxActive;
+        return config.getMaxTotal();
     }
 
     /**
      * Sets the cap on the number of {@link GMConnection}s that can be allocated by the pool (checked out to clients, or
      * idle awaiting checkout) at a given time. Use a negative value for no limit.
-     * 
+     *
      * @param maxActive
      *            The cap on the total number of {@link GMConnection} instances managed by the pool. Negative values
      *            mean that there is no limit to the number of {@link GMConnection}s allocated by the pool.
      * @see #getMaxActive
      */
     public void setMaxActive(int maxActive) {
-        config.maxActive = maxActive;
+        config.setMaxTotal(maxActive);
     }
 
     /**
      * Returns the action to take when the {@link PooledGMService#getConnection()} method is invoked when the pool is
      * exhausted (the maximum number of "active" {@link GMConnection}s has been reached).
-     * 
+     *
      * @return one of {@link WhenExhaustedAction} enum value
      * @see #setWhenExhaustedAction
      */
     public WhenExhaustedAction getWhenExhaustedAction() {
-        return WhenExhaustedAction.fromValue(config.whenExhaustedAction);
+        return whenExhaustedAction;
     }
 
     /**
      * Sets the action to take when the {@link PooledGMService#getConnection()} method is invoked when the pool is
      * exhausted (the maximum number of "active" {@link GMConnection}s has been reached).
-     * 
+     *
      * @param whenExhaustedAction
      *            the action to set
      * @see #getWhenExhaustedAction
      */
     public void setWhenExhaustedAction(WhenExhaustedAction whenExhaustedAction) {
-        config.whenExhaustedAction = whenExhaustedAction.toValue();
+        this.whenExhaustedAction = Objects.requireNonNull(whenExhaustedAction, "whenExhaustedAction");
     }
 
     /**
      * Returns the maximum amount of time (in milliseconds) the {@link PooledGMService#getConnection()} method should
      * block before throwing an exception when the pool is exhausted and the {@link #setWhenExhaustedAction
      * "when exhausted" action} is {@link WhenExhaustedAction#BLOCK}.
-     * 
+     *
      * When less than or equal to 0, the {@link PooledGMService#getConnection()} method may block indefinitely.
-     * 
+     *
      * @return maximum number of milliseconds to block when getting an {@link GMConnection}.
      * @see #setMaxWait
-     * @see #setWhenExhaustedAction
+     * @see #getMaxWaitDuration
      */
     public long getMaxWait() {
-        return config.maxWait;
+        return config.getMaxWaitDuration().toMillis();
     }
 
     /**
      * Sets the maximum amount of time (in milliseconds) the {@link PooledGMService#getConnection()} method should block
      * before throwing an exception when the pool is exhausted and the {@link #setWhenExhaustedAction "when exhausted"
      * action} is {@link WhenExhaustedAction#BLOCK}.
-     * 
+     *
      * When less than or equal to 0, the {@link PooledGMService#getConnection()} method may block indefinitely.
-     * 
+     *
      * @param maxWait
      *            maximum number of milliseconds to block when getting an {@link GMConnection}.
      * @see #getMaxWait
-     * @see #setWhenExhaustedAction
+     * @see #setMaxWaitDuration
      */
     public void setMaxWait(long maxWait) {
-        config.maxWait = maxWait;
+        config.setMaxWait(Duration.ofMillis(maxWait));
+    }
+
+    /**
+     * Returns the maximum duration to block when the pool is exhausted.
+     *
+     * @return maximum wait duration
+     * @see #setMaxWaitDuration
+     */
+    public Duration getMaxWaitDuration() {
+        return config.getMaxWaitDuration();
+    }
+
+    /**
+     * Sets the maximum duration to block when the pool is exhausted.
+     *
+     * @param maxWaitDuration
+     *            maximum wait duration
+     * @see #getMaxWaitDuration
+     */
+    public void setMaxWaitDuration(Duration maxWaitDuration) {
+        config.setMaxWait(Objects.requireNonNull(maxWaitDuration, "maxWaitDuration"));
     }
 
     /**
      * Returns the cap on the number of "idle" instances in the pool.
-     * 
+     *
      * @return the cap on the number of "idle" instances in the pool.
      * @see #setMaxIdle
      */
     public int getMaxIdle() {
-        return config.maxIdle;
+        return config.getMaxIdle();
     }
 
     /**
-     * Sets the cap on the number of "idle" instances in the pool. If maxIdle is set too low on heavily loaded systems
-     * it is possible you will see {@link GMConnection}s being destroyed and almost immediately new {@link GMConnection}
-     * s being created. This is a result of the active threads momentarily returning {@link GMConnection}s faster than
-     * they are requesting them them, causing the number of idle {@link GMConnection}s to rise above maxIdle. The best
-     * value for maxIdle for heavily loaded system will vary but the default is a good starting point.
-     * 
+     * Sets the cap on the number of "idle" instances in the pool. Use a negative value to indicate an unlimited number
+     * of idle instances.
+     *
      * @param maxIdle
-     *            The cap on the number of "idle" instances in the pool. Use a negative value to indicate an unlimited
-     *            number of idle instances.
+     *            The cap on the number of "idle" instances in the pool.
      * @see #getMaxIdle
      */
     public void setMaxIdle(int maxIdle) {
-        config.maxIdle = maxIdle;
+        config.setMaxIdle(maxIdle);
     }
 
     /**
      * Sets the minimum number of {@link GMConnection}s allowed in the pool before the evictor thread (if active) spawns
-     * new {@link GMConnection}s. Note that no {@link GMConnection}s are created when
-     * <code>numActive + numIdle &gt;= maxActive.</code> This setting has no effect if the idle {@link GMConnection}
-     * evictor is disabled (i.e. if <code>timeBetweenEvictionRunsMillis &lt;= 0</code>).
-     * 
+     * new {@link GMConnection}s.
+     *
      * @param minIdle
      *            The minimum number of {@link GMConnection}s.
      * @see #getMinIdle
-     * @see #getTimeBetweenEvictionRunsMillis()
      */
     public void setMinIdle(int minIdle) {
-        config.minIdle = minIdle;
+        config.setMinIdle(minIdle);
     }
 
     /**
      * Returns the minimum number of {@link GMConnection}s allowed in the pool before the evictor thread (if active)
-     * spawns new {@link GMConnection}s. (Note no {@link GMConnection}s are created when: <code>numActive + numIdle &gt;=
-     * maxActive)</code>
-     * 
+     * spawns new {@link GMConnection}s.
+     *
      * @return The minimum number of {@link GMConnection}s.
      * @see #setMinIdle
      */
     public int getMinIdle() {
-        return config.minIdle;
+        return config.getMinIdle();
     }
 
     /**
-     * When <tt>true</tt>, {@link GMConnection}s will be validated} before being returned by the
-     * {@link PooledGMService#getConnection()} method. If the {@link GMConnection} fails to validate, it will be dropped
-     * from the pool, and we will attempt to get another.
-     * 
-     * @return <code>true</code> if {@link GMConnection}s are validated before being returned.
+     * When {@code true}, {@link GMConnection}s will be validated before being returned by the
+     * {@link PooledGMService#getConnection()} method.
+     *
+     * @return {@code true} if {@link GMConnection}s are validated before being returned.
      * @see #setTestOnGet
      */
     public boolean getTestOnGet() {
-        return config.testOnBorrow;
+        return config.getTestOnBorrow();
     }
 
     /**
-     * When <tt>true</tt>, {@link GMConnection}s will be validated before being returned by the
-     * {@link PooledGMService#getConnection()} method. If the {@link GMConnection} fails to validate, it will be dropped
-     * from the pool, and we will attempt to get another.
-     * 
+     * When {@code true}, {@link GMConnection}s will be validated before being returned by the
+     * {@link PooledGMService#getConnection()} method.
+     *
      * @param testOnGet
-     *            <code>true</code> if {@link GMConnection}s should be validated before being returned.
+     *            {@code true} if {@link GMConnection}s should be validated before being returned.
      * @see #getTestOnGet
      */
     public void setTestOnGet(boolean testOnGet) {
-        config.testOnBorrow = testOnGet;
+        config.setTestOnBorrow(testOnGet);
     }
 
     /**
-     * When <tt>true</tt>, {@link GMConnection}s will be {@link PoolableObjectFactory#validateObject validated} before
-     * being returned to the pool within the {@link GenericObjectPool#returnObject}.
-     * 
-     * @return <code>true</code> when {@link GMConnection}s will be validated after returned to {@link GenericObjectPool#returnObject}.
+     * When {@code true}, {@link GMConnection}s will be {@link PooledObjectFactory#validateObject validated} before
+     * being returned to the pool within {@link GenericObjectPool#returnObject}.
+     *
+     * @return {@code true} when {@link GMConnection}s will be validated after returned to the pool.
      * @see #setTestOnReturn
      */
     public boolean getTestOnReturn() {
-        return config.testOnReturn;
+        return config.getTestOnReturn();
     }
 
     /**
-     * When <tt>true</tt>, {@link GMConnection}s will be {@link PoolableObjectFactory#validateObject validated} before
-     * being returned to the pool within the {@link GenericObjectPool#returnObject}.
-     * 
+     * When {@code true}, {@link GMConnection}s will be {@link PooledObjectFactory#validateObject validated} before
+     * being returned to the pool within {@link GenericObjectPool#returnObject}.
+     *
      * @param testOnReturn
-     *            <code>true</code> so {@link GMConnection}s will be validated after returned to {@link GenericObjectPool#returnObject}.
+     *            {@code true} so {@link GMConnection}s will be validated after returned to the pool.
      * @see #getTestOnReturn
      */
     public void setTestOnReturn(boolean testOnReturn) {
-        config.testOnReturn = testOnReturn;
+        config.setTestOnReturn(testOnReturn);
     }
 
     /**
-     * Returns the number of milliseconds to sleep between runs of the idle {@link GMConnection} evictor thread. When
-     * non-positive, no idle {@link GMConnection} evictor thread will be run.
-     * 
+     * Returns the number of milliseconds to sleep between runs of the idle {@link GMConnection} evictor thread.
+     *
      * @return number of milliseconds to sleep between evictor runs.
      * @see #setTimeBetweenEvictionRunsMillis
      */
     public long getTimeBetweenEvictionRunsMillis() {
-        return config.timeBetweenEvictionRunsMillis;
+        return config.getDurationBetweenEvictionRuns().toMillis();
     }
 
     /**
      * Sets the number of milliseconds to sleep between runs of the idle {@link GMConnection} evictor thread. When
      * non-positive, no idle {@link GMConnection} evictor thread will be run.
-     * 
+     *
      * @param timeBetweenEvictionRunsMillis
      *            number of milliseconds to sleep between evictor runs.
      * @see #getTimeBetweenEvictionRunsMillis
      */
     public void setTimeBetweenEvictionRunsMillis(long timeBetweenEvictionRunsMillis) {
-        config.timeBetweenEvictionRunsMillis = timeBetweenEvictionRunsMillis;
+        config.setTimeBetweenEvictionRuns(Duration.ofMillis(timeBetweenEvictionRunsMillis));
+    }
+
+    /**
+     * Returns the duration between runs of the idle {@link GMConnection} evictor thread.
+     *
+     * @return duration between evictor runs
+     * @see #setTimeBetweenEvictionRuns
+     */
+    public Duration getTimeBetweenEvictionRuns() {
+        return config.getDurationBetweenEvictionRuns();
+    }
+
+    /**
+     * Sets the duration between runs of the idle {@link GMConnection} evictor thread.
+     *
+     * @param timeBetweenEvictionRuns
+     *            duration between evictor runs
+     * @see #getTimeBetweenEvictionRuns
+     */
+    public void setTimeBetweenEvictionRuns(Duration timeBetweenEvictionRuns) {
+        config.setTimeBetweenEvictionRuns(Objects.requireNonNull(timeBetweenEvictionRuns, "timeBetweenEvictionRuns"));
     }
 
     /**
      * Returns the max number of {@link GMConnection}s to examine during each run of the idle {@link GMConnection}
      * evictor thread (if any).
-     * 
+     *
      * @return max number of {@link GMConnection}s to examine during each evictor run.
      * @see #setNumTestsPerEvictionRun
-     * @see #setTimeBetweenEvictionRunsMillis
      */
     public int getNumTestsPerEvictionRun() {
-        return config.numTestsPerEvictionRun;
+        return config.getNumTestsPerEvictionRun();
     }
 
     /**
      * Sets the max number of {@link GMConnection}s to examine during each run of the idle {@link GMConnection} evictor
      * thread (if any).
-     * <p>
-     * When a negative value is supplied, <tt>ceil({@link GenericObjectPool#getNumIdle})/abs({@link GenericObjectPool#getNumTestsPerEvictionRun})</tt>
-     * tests will be run. That is, when the value is <i>-n</i>, roughly one <i>n</i>th of the idle {@link GMConnection}s
-     * will be tested per run. When the value is positive, the number of tests actually performed in each run will be
-     * the minimum of this value and the number of instances idle in the pool.
-     * 
+     *
      * @param numTestsPerEvictionRun
      *            max number of {@link GMConnection}s to examine during each evictor run.
      * @see #getNumTestsPerEvictionRun
-     * @see #setTimeBetweenEvictionRunsMillis
      */
     public void setNumTestsPerEvictionRun(int numTestsPerEvictionRun) {
-        config.numTestsPerEvictionRun = numTestsPerEvictionRun;
+        config.setNumTestsPerEvictionRun(numTestsPerEvictionRun);
     }
 
     /**
-     * Returns the minimum amount of time an {@link GMConnection} may sit idle in the pool before it is eligible for
-     * eviction by the idle {@link GMConnection} evictor (if any).
-     * 
-     * @return minimum amount of time an {@link GMConnection} may sit idle in the pool before it is eligible for
-     *         eviction.
+     * Returns the minimum amount of time (in milliseconds) a {@link GMConnection} may sit idle in the pool before it is
+     * eligible for eviction by the idle evictor (if any).
+     *
+     * @return minimum idle time in milliseconds
      * @see #setMinEvictableIdleTimeMillis
-     * @see #setTimeBetweenEvictionRunsMillis
      */
     public long getMinEvictableIdleTimeMillis() {
-        return config.minEvictableIdleTimeMillis;
+        return config.getMinEvictableIdleDuration().toMillis();
     }
 
     /**
-     * Sets the minimum amount of time an {@link GMConnection} may sit idle in the pool before it is eligible for
-     * eviction by the idle {@link GMConnection} evictor (if any). When non-positive, no {@link GMConnection}s will be
-     * evicted from the pool due to idle time alone.
-     * 
+     * Sets the minimum amount of time (in milliseconds) a {@link GMConnection} may sit idle in the pool before it is
+     * eligible for eviction by the idle evictor (if any).
+     *
      * @param minEvictableIdleTimeMillis
-     *            minimum amount of time an {@link GMConnection} may sit idle in the pool before it is eligible for
-     *            eviction.
+     *            minimum idle time in milliseconds
      * @see #getMinEvictableIdleTimeMillis
-     * @see #setTimeBetweenEvictionRunsMillis
      */
     public void setMinEvictableIdleTimeMillis(long minEvictableIdleTimeMillis) {
-        config.minEvictableIdleTimeMillis = minEvictableIdleTimeMillis;
+        config.setMinEvictableIdleDuration(Duration.ofMillis(minEvictableIdleTimeMillis));
     }
 
     /**
-     * Returns the minimum amount of time an {@link GMConnection} may sit idle in the pool before it is eligible for
-     * eviction by the idle {@link GMConnection} evictor (if any), with the extra condition that at least "minIdle"
-     * amount of {@link GMConnection} remain in the pool.
-     * 
-     * @return minimum amount of time an {@link GMConnection} may sit idle in the pool before it is eligible for
-     *         eviction.
+     * Returns the minimum duration a {@link GMConnection} may sit idle in the pool before it is eligible for eviction.
+     *
+     * @return minimum evictable idle duration
+     * @see #setMinEvictableIdleDuration
+     */
+    public Duration getMinEvictableIdleDuration() {
+        return config.getMinEvictableIdleDuration();
+    }
+
+    /**
+     * Sets the minimum duration a {@link GMConnection} may sit idle in the pool before it is eligible for eviction.
+     *
+     * @param minEvictableIdleDuration
+     *            minimum evictable idle duration
+     * @see #getMinEvictableIdleDuration
+     */
+    public void setMinEvictableIdleDuration(Duration minEvictableIdleDuration) {
+        config.setMinEvictableIdleDuration(
+                Objects.requireNonNull(minEvictableIdleDuration, "minEvictableIdleDuration"));
+    }
+
+    /**
+     * Returns the minimum amount of time (in milliseconds) a {@link GMConnection} may sit idle in the pool before it is
+     * eligible for soft eviction (keeping at least {@code minIdle} connections in the pool).
+     *
+     * @return soft minimum idle time in milliseconds
      * @see #setSoftMinEvictableIdleTimeMillis
      */
     public long getSoftMinEvictableIdleTimeMillis() {
-        return config.softMinEvictableIdleTimeMillis;
+        return config.getSoftMinEvictableIdleDuration().toMillis();
     }
 
     /**
-     * Sets the minimum amount of time an {@link GMConnection} may sit idle in the pool before it is eligible for
-     * eviction by the idle {@link GMConnection} evictor (if any), with the extra condition that at least "minIdle"
-     * {@link GMConnection} instances remain in the pool. When non-positive, no {@link GMConnection}s will be evicted
-     * from the pool due to idle time alone.
-     * 
+     * Sets the minimum amount of time (in milliseconds) a {@link GMConnection} may sit idle in the pool before it is
+     * eligible for soft eviction (keeping at least {@code minIdle} connections in the pool).
+     *
      * @param softMinEvictableIdleTimeMillis
-     *            minimum amount of time an {@link GMConnection} may sit idle in the pool before it is eligible for
-     *            eviction.
+     *            soft minimum idle time in milliseconds
      * @see #getSoftMinEvictableIdleTimeMillis
      */
     public void setSoftMinEvictableIdleTimeMillis(long softMinEvictableIdleTimeMillis) {
-        config.softMinEvictableIdleTimeMillis = softMinEvictableIdleTimeMillis;
+        config.setSoftMinEvictableIdleDuration(Duration.ofMillis(softMinEvictableIdleTimeMillis));
     }
 
     /**
-     * When <tt>true</tt>, {@link GMConnection}s will be {@link PoolableObjectFactory#validateObject validated} by the
-     * idle {@link GMConnection} evictor (if any). If an {@link GMConnection} fails to validate, it will be dropped from
-     * the pool.
-     * 
-     * @return <code>true</code> when {@link GMConnection}s will be validated by the evictor.
+     * Returns the soft minimum evictable idle duration.
+     *
+     * @return soft minimum evictable idle duration
+     * @see #setSoftMinEvictableIdleDuration
+     */
+    public Duration getSoftMinEvictableIdleDuration() {
+        return config.getSoftMinEvictableIdleDuration();
+    }
+
+    /**
+     * Sets the soft minimum evictable idle duration.
+     *
+     * @param softMinEvictableIdleDuration
+     *            soft minimum evictable idle duration
+     * @see #getSoftMinEvictableIdleDuration
+     */
+    public void setSoftMinEvictableIdleDuration(Duration softMinEvictableIdleDuration) {
+        config.setSoftMinEvictableIdleDuration(
+                Objects.requireNonNull(softMinEvictableIdleDuration, "softMinEvictableIdleDuration"));
+    }
+
+    /**
+     * When {@code true}, {@link GMConnection}s will be {@link PooledObjectFactory#validateObject validated} by the idle
+     * evictor (if any).
+     *
+     * @return {@code true} when {@link GMConnection}s will be validated by the evictor.
      * @see #setTestWhileIdle
-     * @see #setTimeBetweenEvictionRunsMillis
      */
     public boolean getTestWhileIdle() {
-        return config.testWhileIdle;
+        return config.getTestWhileIdle();
     }
 
     /**
-     * When <tt>true</tt>, {@link GMConnection}s will be {@link PoolableObjectFactory#validateObject validated} by the
-     * idle {@link GMConnection} evictor (if any). If an {@link GMConnection} fails to validate, it will be dropped from
-     * the pool.
-     * 
+     * When {@code true}, {@link GMConnection}s will be {@link PooledObjectFactory#validateObject validated} by the idle
+     * evictor (if any).
+     *
      * @param testWhileIdle
-     *            <code>true</code> so {@link GMConnection}s will be validated by the evictor.
+     *            {@code true} so {@link GMConnection}s will be validated by the evictor.
      * @see #getTestWhileIdle
-     * @see #setTimeBetweenEvictionRunsMillis
      */
     public void setTestWhileIdle(boolean testWhileIdle) {
-        config.testWhileIdle = testWhileIdle;
+        config.setTestWhileIdle(testWhileIdle);
     }
 
     /**
-     * Whether or not the idle pool acts as a LIFO queue. True means that {@link PooledGMService#getConnection()}
-     * returns the most recently used ("last in") idle {@link GMConnection} in the pool (if there are idle instances
-     * available). False means that the pool behaves as a FIFO queue - {@link GMConnection} are taken from the idle pool
-     * in the order that they are returned to the pool.
-     * 
+     * Whether or not the idle pool acts as a LIFO queue.
+     *
      * @return {@code true} if the pool is configured to act as a LIFO queue
      */
     public boolean isLifo() {
-        return config.lifo;
+        return config.getLifo();
     }
 
     /**
-     * Sets the LIFO property of the pool. True means that {@link PooledGMService#getConnection()} returns the most
-     * recently used ("last in") idle {@link GMConnection} in the pool (if there are idle instances available). False
-     * means that the pool behaves as a FIFO queue - {@link GMConnection} are taken from the idle pool in the order that
-     * they are returned to the pool.
-     * 
+     * Sets the LIFO property of the pool.
+     *
      * @param lifo
      *            the new value for the LIFO property
      */
     public void setLifo(boolean lifo) {
-        config.lifo = lifo;
+        config.setLifo(lifo);
+    }
+
+    /**
+     * Returns whether JMX registration is enabled for the underlying Commons Pool 2 pool.
+     *
+     * @return {@code true} if JMX is enabled
+     */
+    public boolean isJmxEnabled() {
+        return config.getJmxEnabled();
+    }
+
+    /**
+     * Enables or disables JMX registration for the underlying Commons Pool 2 pool.
+     *
+     * @param jmxEnabled
+     *            {@code true} to enable JMX registration
+     */
+    public void setJmxEnabled(boolean jmxEnabled) {
+        config.setJmxEnabled(jmxEnabled);
     }
 
     /**
      * Gets the path to GraphicsMagick executable.
-     * 
+     *
      * @return the path to GraphicsMagick executable.
      */
     public String getGMPath() {
@@ -486,44 +476,71 @@ public class GMConnectionPoolConfig {
 
     /**
      * Sets the path to GraphicsMagick executable.
-     * 
+     *
      * @param gmPath
      *            The path for the gm executable.
      */
     public void setGMPath(final String gmPath) {
-        this.gmPath = gmPath;
+        this.gmPath = Objects.requireNonNull(gmPath, "gmPath");
     }
 
     /**
-     * Get the number of times a GraphicsMagick process can be used to execute commands before it gets evicted and
-     * destroyed. A non-positive value disables this feature. This feature is disabled by default until a positive value
-     * 
-     * @return the number of times a GraphicsMagick process can be used to execute commands before it gets evicted and
-     *         destroyed. A non-positive value disables this feature. This feature is disabled by default until a
-     *         positive value
+     * Gets the number of times a GraphicsMagick process can be used to execute commands before it gets evicted and
+     * destroyed. A non-positive value disables this feature.
+     *
+     * @return the max command count before eviction, or a non-positive value if disabled
      */
     public int getEvictAfterNumberOfUse() {
         return evictAfterNumberOfUse;
     }
 
     /**
-     * Set the number of times a GraphicsMagick process can be used to execute commands before it gets evicted and
-     * destroyed. A non-positive value disables this feature. This feature is disabled by default until a positive value
+     * Sets the number of times a GraphicsMagick process can be used to execute commands before it gets evicted and
+     * destroyed. A non-positive value disables this feature.
      * <p>
      * <i>Note:</i> This setting doesn't guarantee the max number of times a GraphicsMagick process is used to execute
-     * the command. The eviction and destruction can only occur when the {@link org.gm4java.engine.GMConnection}
-     * instance is obtained from or returned back to the pool. But a client can get hold of the connection and execute
-     * as many commands as it wants.
-     * 
+     * commands. Eviction occurs when the {@link GMConnection} is borrowed from or returned to the pool.
+     *
      * @param evictAfterNumberOfUse
-     *            the number of times a GraphicsMagick process can be used to execute commands before it gets evicted
-     *            and destroyed.
+     *            the number of times a GraphicsMagick process can be used before eviction
      */
     public void setEvictAfterNumberOfUse(final int evictAfterNumberOfUse) {
         this.evictAfterNumberOfUse = evictAfterNumberOfUse;
     }
 
-    GenericObjectPool.Config getConfig() {
-        return config;
+    /**
+     * Gets the maximum duration a single GraphicsMagick command may execute before its process is destroyed.
+     * A zero or negative duration disables command timeouts.
+     *
+     * @return command execution timeout duration
+     */
+    public Duration getCommandTimeout() {
+        return commandTimeout;
+    }
+
+    /**
+     * Sets the maximum duration a single GraphicsMagick command may execute before its process is destroyed.
+     * A zero or negative duration disables command timeouts.
+     *
+     * @param commandTimeout
+     *            command execution timeout duration
+     */
+    public void setCommandTimeout(Duration commandTimeout) {
+        this.commandTimeout = Objects.requireNonNull(commandTimeout, "commandTimeout");
+    }
+
+    @SuppressWarnings("deprecation")
+    GenericObjectPoolConfig<PooledGMConnection> toPool2Config() {
+        GenericObjectPoolConfig<PooledGMConnection> poolConfig = config.clone();
+        switch (whenExhaustedAction) {
+            case BLOCK -> poolConfig.setBlockWhenExhausted(true);
+            case FAIL -> poolConfig.setBlockWhenExhausted(false);
+            case GROW -> {
+                poolConfig.setBlockWhenExhausted(false);
+                poolConfig.setMaxTotal(-1);
+            }
+            default -> throw new IllegalStateException("Unexpected whenExhaustedAction: " + whenExhaustedAction);
+        }
+        return poolConfig;
     }
 }

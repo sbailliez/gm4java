@@ -15,8 +15,10 @@
  */
 /**
  * Provides the integration between gm4java and im4java.
- * 
+ *
  * @author Kenneth Xu
  */
+@NullMarked
 package org.gm4java.im4java;
 
+import org.jspecify.annotations.NullMarked;

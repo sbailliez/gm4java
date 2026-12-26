@@ -13,40 +13,38 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package org.gm4java.engine.support;
-
-import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 
 import java.io.IOException;
 
-import javax.annotation.Nonnull;
-
 /**
- * Internally used factory and builder interface to crease and return the GraphicsMagick process running in interactive
+ * Internally used factory and builder interface to create and return the GraphicsMagick process running in interactive
  * mode.
- * 
- * This is introduce to overcome the compatibility problem when GM drop -safe-mode option since 1.3.22. But this
- * interface is designed to allow future expansion. Other GM features can be exposed through this interface when needed.
- * 
+ * <p>
+ * This was introduced to handle the compatibility change when GraphicsMagick dropped the {@code -safe-mode} option in
+ * 1.3.22, and allows exposing future GraphicsMagick feature detection cleanly.
  */
 interface GMProcessFactory {
 
     /**
      * A factory interface for better test isolation.
      */
+    @FunctionalInterface
     interface Builder {
-        // The factory method is thread safe.
-        @Nonnull
-        GMProcessFactory buildFactory(@Nonnull String gmPath);
+        /**
+         * Builds a {@link GMProcessFactory} for the given GraphicsMagick executable path. Implementations must be
+         * thread safe.
+         *
+         * @param gmPath
+         *            the path to the GraphicsMagick executable
+         * @return a configured {@link GMProcessFactory}
+         */
+        GMProcessFactory buildFactory(String gmPath);
     }
 
-    @Nonnull
-    DefaultArtifactVersion getVersion();
+    GMVersion getVersion();
 
-    @Nonnull
     String getGMPath();
 
-    @Nonnull
     ReaderWriterProcess getProcess() throws IOException;
 }

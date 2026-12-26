@@ -17,9 +17,8 @@ package org.gm4java.engine;
 
 /**
  * Captures the error returned from GraphicsMagick process.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
 public class GMException extends Exception {
 
@@ -27,7 +26,7 @@ public class GMException extends Exception {
 
     /**
      * Construct a new instance of exception.
-     * 
+     *
      * @param message
      *            the detailed message returned by GraphicsMagick
      */
@@ -35,4 +34,15 @@ public class GMException extends Exception {
         super(message);
     }
 
+    /**
+     * Construct a new instance of exception with a cause.
+     *
+     * @param message
+     *            the detailed message returned by GraphicsMagick
+     * @param cause
+     *            the underlying cause of the error
+     */
+    public GMException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

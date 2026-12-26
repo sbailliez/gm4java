@@ -16,11 +16,9 @@
 package org.gm4java.engine.support;
 
 /**
- * 
  * Class to hold commonly used constants.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
 final class Constants {
 
@@ -28,7 +26,7 @@ final class Constants {
     }
 
     /**
-     * Default path to GraphcisMagick executable.
+     * Default path to GraphicsMagick executable.
      */
     static final String DEFAULT_GM_PATH = "gm";
     static final String GM_PASS = "OK";

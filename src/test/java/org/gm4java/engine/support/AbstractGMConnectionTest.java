@@ -15,22 +15,21 @@
  */
 package org.gm4java.engine.support;
 
-import static org.hamcrest.MatcherAssert.*;
-import static org.hamcrest.Matchers.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-import edu.umd.cs.findbugs.annotations.SuppressWarnings;
-
-import org.apache.commons.lang3.StringUtils;
-import org.gm4java.engine.GMException;
 import org.gm4java.engine.GMConnection;
+import org.gm4java.engine.GMException;
 import org.gm4java.engine.GMServiceException;
-import org.junit.Before;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.BufferedReader;
 import java.io.CharArrayWriter;
@@ -40,15 +39,15 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Common test cases for implementation of {@link GMConnection}.
- * 
+ * Common test cases for implementations of {@link GMConnection}.
+ *
  * @author Kenneth Xu
- * 
  */
+@ExtendWith(MockitoExtension.class)
 public abstract class AbstractGMConnectionTest {
-    private static final String gmCommand = "convert something";
-    @Rule
-    public ExpectedException exception = ExpectedException.none();
+    protected static final String EOL = System.lineSeparator();
+    private static final String GM_COMMAND = "convert something";
+
     @Mock
     protected GMProcessFactory factory;
     @Mock
@@ -59,233 +58,242 @@ public abstract class AbstractGMConnectionTest {
     @Mock
     protected BufferedReader reader;
 
-    @Before
-    public void setup() throws Exception {
-        MockitoAnnotations.initMocks(this);
+    @BeforeEach
+    void setup() throws Exception {
         writer = new CharArrayWriter();
-        when(process.getWriter()).thenReturn(writer);
-        when(process.getReader()).thenReturn(reader);
+        lenient().when(process.getWriter()).thenReturn(writer);
+        lenient().when(process.getReader()).thenReturn(reader);
+        lenient().when(process.isAlive()).thenReturn(true);
     }
 
     protected abstract GMConnection sut() throws Exception;
 
     @Test
-    public void execute_chokes_whenErrorSendingCommandToProcess() throws Exception {
-        exception.expect(GMServiceException.class);
+    void execute_chokes_whenErrorSendingCommandToProcess() throws Exception {
         when(process.getWriter()).thenReturn(mockWriter);
-        doThrow(new IOException()).when(mockWriter).write(gmCommand);
-        sut().execute(gmCommand);
+        doThrow(new IOException("write failed")).when(mockWriter).write(GM_COMMAND);
+        assertThatThrownBy(() -> sut().execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);
     }
 
     @Test
-    public void executeByList_chokes_whenErrorSendingCommandToProcess() throws Exception {
-        exception.expect(GMServiceException.class);
+    void executeByList_chokes_whenErrorSendingCommandToProcess() throws Exception {
         when(process.getWriter()).thenReturn(mockWriter);
-        doThrow(new IOException()).when(mockWriter).write(gmCommand);
-        sut().execute(Arrays.asList(gmCommand));
+        lenient().doThrow(new IOException("write failed")).when(mockWriter).write(GM_COMMAND);
+        assertThatThrownBy(() -> sut().execute(List.of(GM_COMMAND))).isInstanceOf(GMServiceException.class);
     }
 
     @Test
-    public void execute_chokes_whenErrorReadingResultFromProcess() throws Exception {
-        exception.expect(GMServiceException.class);
-        doThrow(new IOException()).when(reader).readLine();
-        sut().execute(gmCommand);
+    void execute_chokes_whenErrorReadingResultFromProcess() throws Exception {
+        doThrow(new IOException("read failed")).when(reader).readLine();
+        assertThatThrownBy(() -> sut().execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);
     }
 
     @Test
-    public void executeByList_chokes_whenErrorReadingResultFromProcess() throws Exception {
-        exception.expect(GMServiceException.class);
-        doThrow(new IOException()).when(reader).readLine();
-        sut().execute(Arrays.asList(gmCommand));
+    void executeByList_chokes_whenErrorReadingResultFromProcess() throws Exception {
+        doThrow(new IOException("read failed")).when(reader).readLine();
+        assertThatThrownBy(() -> sut().execute(List.of(GM_COMMAND))).isInstanceOf(GMServiceException.class);
     }
 
     @Test
-    public void execute_chokes_whenCommunicationInterrupts() throws Exception {
-        exception.expect(GMServiceException.class);
-        sut().execute(gmCommand);
+    void execute_chokes_whenCommunicationInterrupts() throws Exception {
+        assertThatThrownBy(() -> sut().execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);
     }
 
     @Test
-    public void executeByList_chokes_whenCommunicationInterrupts() throws Exception {
-        exception.expect(GMServiceException.class);
-        sut().execute(Arrays.asList(gmCommand));
+    void executeByList_chokes_whenCommunicationInterrupts() throws Exception {
+        assertThatThrownBy(() -> sut().execute(List.of(GM_COMMAND))).isInstanceOf(GMServiceException.class);
     }
 
     @Test
-    public void execute_chokes_onCommunicationProblem() throws Exception {
-        when(reader.readLine()).thenThrow(new IOException());
-        exception.expect(GMServiceException.class);
-        sut().execute(gmCommand);
-    }
-
-    @Test
-    public void executeByList_chokes_onCommunicationProblem() throws Exception {
-        when(reader.readLine()).thenThrow(new IOException());
-        exception.expect(GMServiceException.class);
-        sut().execute(Arrays.asList(gmCommand));
-    }
-
-    @Test
-    public void execute_throwsIOException_whenGMreturnsIOError() throws Exception {
-        final String line1 = "error line 1";
-        final String line2 = "convert: Unable to open file (a.jpg) [No such file or directory].";
+    void execute_throwsIOException_whenGMReturnsIOError() throws Exception {
+        String line1 = "error line 1";
+        String line2 = "convert: Unable to open file (a.jpg) [No such file or directory].";
         when(reader.readLine()).thenReturn(line1, line2, "NG");
 
-        exception.expect(IOException.class);
-        exception.expectMessage(line1);
-        exception.expectMessage(line2);
-
-        sut().execute(gmCommand);
+        assertThatThrownBy(() -> sut().execute(GM_COMMAND))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(line1)
+                .hasMessageContaining(line2);
     }
 
     @Test
-    public void execute_throwsGMException_whenGMreturnsError() throws Exception {
-        final String line1 = "error line 1";
-        final String line2 = "line 2";
+    void execute_throwsIOException_whenGMReturnsModernMultiLineIOError() throws Exception {
+        String line1 = "identify: Unable to open file (missing.png).";
+        String line2 = "identify: Request did not return an image.";
         when(reader.readLine()).thenReturn(line1, line2, "NG");
 
-        exception.expect(GMException.class);
-        exception.expectMessage(line1);
-        exception.expectMessage(line2);
-
-        sut().execute(gmCommand);
+        assertThatThrownBy(() -> sut().execute(GM_COMMAND))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(line1)
+                .hasMessageContaining(line2);
     }
 
     @Test
-    public void executeByList_throwsGMException_whenGMreturnsError() throws Exception {
-        final String line1 = "error line 1";
-        final String line2 = "line 2";
+    void execute_throwsGMException_whenGMReturnsError() throws Exception {
+        String line1 = "error line 1";
+        String line2 = "line 2";
         when(reader.readLine()).thenReturn(line1, line2, "NG");
 
-        exception.expect(GMException.class);
-        exception.expectMessage(line1);
-        exception.expectMessage(line2);
-
-        sut().execute(Arrays.asList(gmCommand));
+        assertThatThrownBy(() -> sut().execute(GM_COMMAND))
+                .isInstanceOf(GMException.class)
+                .hasMessageContaining(line1)
+                .hasMessageContaining(line2);
     }
 
     @Test
-    @SuppressWarnings("NP_NONNULL_PARAM_VIOLATION")
-    public void execute_chokes_onNullCommand() throws Exception {
-        exception.expect(NullPointerException.class);
-        exception.expectMessage("command");
-        exception.expectMessage("null");
-        sut().execute((String) null);
+    void executeByList_throwsGMException_whenGMReturnsError() throws Exception {
+        String line1 = "error line 1";
+        String line2 = "line 2";
+        when(reader.readLine()).thenReturn(line1, line2, "NG");
+
+        assertThatThrownBy(() -> sut().execute(List.of(GM_COMMAND)))
+                .isInstanceOf(GMException.class)
+                .hasMessageContaining(line1)
+                .hasMessageContaining(line2);
     }
 
     @Test
-    @SuppressWarnings("NP_NONNULL_PARAM_VIOLATION")
-    public void executeByList_chokes_onNullCommand() throws Exception {
-        exception.expect(NullPointerException.class);
-        exception.expectMessage("command");
-        exception.expectMessage("null");
-        sut().execute((List<String>) null);
+    void execute_chokes_onNullCommand() throws Exception {
+        assertThatThrownBy(() -> sut().execute((String) null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("command")
+                .hasMessageContaining("null");
     }
 
     @Test
-    public void execute_chokes_onEmptyListCommand() throws Exception {
-        exception.expect(IllegalArgumentException.class);
-        exception.expectMessage("command");
-        exception.expectMessage("empty");
-        sut().execute(Arrays.asList(new String[0]));
+    void executeByList_chokes_onNullCommand() throws Exception {
+        assertThatThrownBy(() -> sut().execute((List<String>) null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("command")
+                .hasMessageContaining("null");
     }
 
     @Test
-    public void execute_sendsCommandToProcess() throws Exception {
+    void execute_chokes_onNullArgumentElement_beforeWriting() throws Exception {
+        assertThatThrownBy(() -> sut().execute(GM_COMMAND, "arg1", null, "arg2"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("null");
+        assertThat(writer.toString()).isEmpty();
+    }
+
+    @Test
+    void executeByList_chokes_onNullElement_beforeWriting() throws Exception {
+        assertThatThrownBy(() -> sut().execute(Arrays.asList(GM_COMMAND, null)))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("null");
+        assertThat(writer.toString()).isEmpty();
+    }
+
+    @Test
+    void execute_chokes_onEmptyListCommand() throws Exception {
+        assertThatThrownBy(() -> sut().execute(List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("command")
+                .hasMessageContaining("empty");
+    }
+
+    @Test
+    void execute_sendsCommandToProcess() throws Exception {
         when(reader.readLine()).thenReturn("OK");
-        String result = sut().execute(gmCommand);
-        assertThat(result, is(""));
-        String s = writer.toString();
-        assertThat(s, equalTo(gmCommand + TestUtils.EOL));
+        String result = sut().execute(GM_COMMAND);
+        assertThat(result).isEmpty();
+        assertThat(writer.toString()).isEqualTo(GM_COMMAND + EOL);
     }
 
     @Test
-    public void executeByList_sendsCommandToProcess() throws Exception {
+    void executeByList_sendsCommandToProcess() throws Exception {
         when(reader.readLine()).thenReturn("OK");
-        String result = sut().execute(Arrays.asList(gmCommand));
-        assertThat(result, is(""));
-        String s = writer.toString();
-        assertThat(s, equalTo(" \"" + gmCommand + '"' + TestUtils.EOL));
+        String result = sut().execute(List.of(GM_COMMAND));
+        assertThat(result).isEmpty();
+        assertThat(writer.toString()).isEqualTo(" \"" + GM_COMMAND + '"' + EOL);
     }
 
     @Test
-    public void executeNullArguments_sendsCommandToProcess() throws Exception {
+    void executeNullArguments_sendsCommandToProcess() throws Exception {
         when(reader.readLine()).thenReturn("OK");
-        String result = sut().execute(gmCommand, (String[]) null);
-        assertThat(result, is(""));
-        String s = writer.toString();
-        assertThat(s, equalTo(gmCommand + TestUtils.EOL));
+        String result = sut().execute(GM_COMMAND, (String[]) null);
+        assertThat(result).isEmpty();
+        assertThat(writer.toString()).isEqualTo(GM_COMMAND + EOL);
     }
 
     @Test
-    public void executeWithArguments_sendsArgumentsToProcess() throws Exception {
+    void executeWithArguments_sendsArgumentsToProcess() throws Exception {
         when(reader.readLine()).thenReturn("OK");
-        String result = sut().execute(gmCommand, "arg1", "arg2");
-        assertThat(result, is(""));
-        String s = writer.toString();
-        assertThat(s, equalTo(gmCommand + " \"arg1\" \"arg2\"" + TestUtils.EOL));
+        String result = sut().execute(GM_COMMAND, "arg1", "arg2");
+        assertThat(result).isEmpty();
+        assertThat(writer.toString()).isEqualTo(GM_COMMAND + " \"arg1\" \"arg2\"" + EOL);
     }
 
     @Test
-    public void executeWithArguments_escapesQuoteInArgument() throws Exception {
+    void executeWithArguments_escapesQuoteInArgument() throws Exception {
         when(reader.readLine()).thenReturn("OK");
-        String result = sut().execute(gmCommand, "arg with \"quotes\"");
-        assertThat(result, is(""));
-        String s = writer.toString();
-        assertThat(s, equalTo(gmCommand + " \"arg with \"\"quotes\"\"\"" + TestUtils.EOL));
+        String result = sut().execute(GM_COMMAND, "arg with \"quotes\"");
+        assertThat(result).isEmpty();
+        assertThat(writer.toString()).isEqualTo(GM_COMMAND + " \"arg with \"\"quotes\"\"\"" + EOL);
     }
 
     @Test
-    public void execute_returns_whenGMReturns() throws Exception {
-        final String line1 = "error line 1";
-        final String line2 = "line 2";
+    void executeWithArguments_preservesTrailingTextAfterQuote() throws Exception {
+        when(reader.readLine()).thenReturn("OK");
+        String result = sut().execute(GM_COMMAND, "arg with \"quotes\" and trailing text");
+        assertThat(result).isEmpty();
+        assertThat(writer.toString()).isEqualTo(GM_COMMAND + " \"arg with \"\"quotes\"\" and trailing text\"" + EOL);
+    }
+
+    @Test
+    void execute_returns_whenGMReturns() throws Exception {
+        String line1 = "error line 1";
+        String line2 = "line 2";
         when(reader.readLine()).thenReturn(line1, line2, "OK");
 
-        String result = sut().execute(gmCommand);
+        String result = sut().execute(GM_COMMAND);
 
-        assertThat(result, is(line1 + TestUtils.EOL + line2));
+        assertThat(result).isEqualTo(line1 + EOL + line2);
     }
 
     @Test
-    public void execute_canHandle_largeGMResult() throws Exception {
-        String large = StringUtils.repeat('a', 10000);
+    void execute_returnsEmptyString_whenGMOutputsSingleEmptyLine() throws Exception {
+        when(reader.readLine()).thenReturn("", "OK");
+
+        String result = sut().execute(GM_COMMAND);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void execute_canHandle_largeGMResult() throws Exception {
+        String large = "a".repeat(10_000);
         when(reader.readLine()).thenReturn(large, "OK");
 
-        String result = sut().execute(gmCommand);
+        String result = sut().execute(GM_COMMAND);
 
-        assertThat(result, is(large));
+        assertThat(result).isEqualTo(large);
     }
 
     @Test
-    public void execute_chokes_afterClose() throws Exception {
-        when(reader.readLine()).thenReturn("OK");
+    void execute_chokes_afterClose() throws Exception {
         sut().close();
-        exception.expect(GMServiceException.class);
-        exception.expectMessage("closed");
-
-        sut().execute(gmCommand);
+        assertThatThrownBy(() -> sut().execute(GM_COMMAND))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("closed");
     }
 
     @Test
-    public void executeByList_chokes_afterClose() throws Exception {
-        when(reader.readLine()).thenReturn("OK");
+    void executeByList_chokes_afterClose() throws Exception {
         sut().close();
-        exception.expect(GMServiceException.class);
-        exception.expectMessage("closed");
-
-        sut().execute(Arrays.asList(gmCommand));
+        assertThatThrownBy(() -> sut().execute(List.of(GM_COMMAND)))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("closed");
     }
 
     @Test
-    public void close_destories_Process() throws Exception {
-
+    void close_destroysProcess() throws Exception {
         sut().close();
-
         verify(process).destroy();
     }
 
     @Test
-    public void close_canBeCalledMultipleTimes() throws Exception {
+    void close_canBeCalledMultipleTimes() throws Exception {
         sut().close();
         sut().close();
     }

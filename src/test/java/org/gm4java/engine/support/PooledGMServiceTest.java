@@ -15,236 +15,222 @@
  */
 package org.gm4java.engine.support;
 
-import static org.hamcrest.MatcherAssert.*;
-import static org.hamcrest.Matchers.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-import edu.umd.cs.findbugs.annotations.SuppressWarnings;
-
-import org.gm4java.engine.GMException;
 import org.gm4java.engine.GMConnection;
+import org.gm4java.engine.GMException;
 import org.gm4java.engine.GMServiceException;
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.Arrays;
 import java.util.List;
 
 /**
  * Test cases for {@link PooledGMService}.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
-public class PooledGMServiceTest {
+@ExtendWith(MockitoExtension.class)
+class PooledGMServiceTest {
     private static final String PATH_TO_GM = "path to gm";
-    private static final String CREATE_PROCESS_FAILURE = "Something bad happended";
+    private static final String CREATE_PROCESS_FAILURE = "Something bad happened";
+    private static final String GM_COMMAND = "convert something";
 
-    @Rule
-    public ExpectedException exception = ExpectedException.none();
     @Mock
     private GMConnectionPool pool;
     @Mock
     private PooledGMConnection connection;
 
-    private final String gmCommand = "convert something";
-    private GMConnectionPoolConfig config;
-
     private PooledGMService sut;
 
-    @Before
-    public void setup() throws Exception {
-        MockitoAnnotations.initMocks(this);
-        when(pool.borrowObject()).thenReturn(connection);
+    @BeforeEach
+    void setup() throws Exception {
+        lenient().when(pool.borrowObject()).thenReturn(connection);
         sut = new PooledGMService(pool);
     }
 
     @Test
-    @SuppressWarnings("NP_NONNULL_PARAM_VIOLATION")
-    public void constructor_chokes_onNullConfig() throws Exception {
-        exception.expect(NullPointerException.class);
-        exception.expectMessage("config");
-        config = null;
-
-        new PooledGMService(config);
+    void constructor_chokes_onNullConfig() {
+        assertThatThrownBy(() -> new PooledGMService((GMConnectionPoolConfig) null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("config");
     }
 
     @Test
-    public void constructor_passesConfigToPool() throws Exception {
-        config = new GMConnectionPoolConfig();
-        final String expectedGMPath = PATH_TO_GM;
-        config.setGMPath(expectedGMPath);
-        sut = new PooledGMService(config);
-        ReaderWriterProcess process = mock(ReaderWriterProcess.class);
-        GMProcessFactory factory = mock(GMProcessFactory.class);
-        when(factory.getProcess()).thenReturn(process);
-        GMProcessFactory.Builder builder = mock(GMProcessFactory.Builder.class);
-        when(builder.buildFactory(expectedGMPath)).thenReturn(factory);
+    void constructor_passesConfigToPool() throws Exception {
+        GMConnectionPoolConfig config = new GMConnectionPoolConfig();
+        config.setGMPath(PATH_TO_GM);
+        try (PooledGMService service = new PooledGMService(config)) {
+            ReaderWriterProcess process = mock(ReaderWriterProcess.class);
+            when(process.isAlive()).thenReturn(true);
+            GMProcessFactory factory = mock(GMProcessFactory.class);
+            when(factory.getProcess()).thenReturn(process);
+            GMProcessFactory.Builder builder = mock(GMProcessFactory.Builder.class);
+            when(builder.buildFactory(PATH_TO_GM)).thenReturn(factory);
 
-        sut.setProcessFactoryBuilder(builder);
-
-        sut.getConnection();
-
-        verify(builder).buildFactory(expectedGMPath);
+            service.setProcessFactoryBuilder(builder);
+            try (GMConnection c = service.getConnection()) {
+                assertThat(service.getNumActive()).isEqualTo(1);
+                assertThat(c).isNotNull();
+            }
+            assertThat(service.getNumIdle()).isEqualTo(1);
+            verify(builder).buildFactory(PATH_TO_GM);
+        }
     }
 
     @Test
-    public void getConnection_chokes_whenBorrowObjectChokes() throws Exception {
+    void getConnection_chokes_whenBorrowObjectChokes() throws Exception {
         when(pool.borrowObject()).thenThrow(new GMServiceException(CREATE_PROCESS_FAILURE));
-        exception.expect(GMServiceException.class);
-        exception.expectMessage(CREATE_PROCESS_FAILURE);
-
-        sut.getConnection();
+        assertThatThrownBy(() -> sut.getConnection())
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining(CREATE_PROCESS_FAILURE);
     }
 
     @Test
-    public void getConnection__close_returnsBorrowedConnectionInsteadOfCloseIt() throws Exception {
+    void getConnection_close_returnsBorrowedConnectionInsteadOfClosingIt() throws Exception {
         GMConnection c = sut.getConnection();
-
         c.close();
 
         verify(connection, never()).close();
-        verify(pool).returnObject(connection);
+        verify(pool).releaseObject(connection);
     }
 
     @Test
-    public void getConnection__close_canBeCalledMultipleTimes() throws Exception {
-        GMConnection p = sut.getConnection();
-
-        p.close();
-        p.close();
-    }
-
-    @Test
-    public void getConnection__execute_chokes_afterClose() throws Exception {
+    void getConnection_close_canBeCalledMultipleTimes() throws Exception {
         GMConnection p = sut.getConnection();
         p.close();
-        exception.expect(GMServiceException.class);
-        exception.expectMessage("closed");
-
-        p.execute(gmCommand);
+        p.close();
+        verify(pool).releaseObject(connection);
     }
 
     @Test
-    public void getConnection__executeByList_chokes_afterClose() throws Exception {
+    void getConnection_execute_chokes_afterClose() throws Exception {
         GMConnection p = sut.getConnection();
         p.close();
-        exception.expect(GMServiceException.class);
-        exception.expectMessage("closed");
 
-        p.execute(Arrays.asList(gmCommand));
+        assertThatThrownBy(() -> p.execute(GM_COMMAND))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("closed");
     }
 
     @Test
-    public void getConnection__execute_delegatesToBorrowedConnection() throws Exception {
+    void getConnection_executeByList_chokes_afterClose() throws Exception {
+        GMConnection p = sut.getConnection();
+        p.close();
+
+        assertThatThrownBy(() -> p.execute(List.of(GM_COMMAND)))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("closed");
+    }
+
+    @Test
+    void getConnection_execute_delegatesToBorrowedConnection() throws Exception {
         String expected = "result 9465";
-        when(connection.execute(gmCommand)).thenReturn(expected);
-        GMConnection p = sut.getConnection();
-
-        String result = p.execute(gmCommand);
-        p.close();
-
-        verify(connection).execute(gmCommand);
-        assertThat(result, is(expected));
-    }
-
-    @Test
-    public void getConnection__executeByList_delegatesToBorrowedConnection() throws Exception {
-        String expected = "result 9465";
-        final List<String> command = Arrays.asList(gmCommand);
-        when(connection.execute(command)).thenReturn(expected);
-        GMConnection p = sut.getConnection();
-
-        String result = p.execute(command);
-        p.close();
-
-        verify(connection).execute(command);
-        assertThat(result, is(expected));
-    }
-
-    @Test
-    public void execute_chokes_whenBorrowObjectChokes() throws Exception {
-        when(pool.borrowObject()).thenThrow(new GMServiceException(CREATE_PROCESS_FAILURE));
-        exception.expect(GMServiceException.class);
-        exception.expectMessage(CREATE_PROCESS_FAILURE);
-
-        sut.execute(gmCommand);
-    }
-
-    @Test
-    public void executeByList_chokes_whenBorrowObjectChokes() throws Exception {
-        when(pool.borrowObject()).thenThrow(new GMServiceException(CREATE_PROCESS_FAILURE));
-        exception.expect(GMServiceException.class);
-        exception.expectMessage(CREATE_PROCESS_FAILURE);
-
-        sut.execute(Arrays.asList(gmCommand));
-    }
-
-    @Test
-    public void execute_delegatesToBorrowedConnection() throws Exception {
-        String expected = "result 9465";
-        when(connection.execute(gmCommand)).thenReturn(expected);
-        String result = sut.execute(gmCommand);
-
-        verify(connection).execute(gmCommand);
-        assertThat(result, is(expected));
-    }
-
-    @Test
-    public void executeByList_delegatesToBorrowedConnection() throws Exception {
-        String expected = "result 9465";
-        final List<String> command = Arrays.asList(gmCommand);
-        when(connection.execute(command)).thenReturn(expected);
-        String result = sut.execute(command);
-
-        verify(connection).execute(command);
-        assertThat(result, is(expected));
-    }
-
-    @Test
-    public void execute_returnBorrowedConnection() throws Exception {
-        sut.execute(gmCommand);
-
-        verify(pool).returnObject(connection);
-    }
-
-    @Test
-    public void executeByList_returnBorrowedConnection() throws Exception {
-        sut.execute(Arrays.asList(gmCommand));
-
-        verify(pool).returnObject(connection);
-    }
-
-    @Test
-    public void execute_returnBorrowedConnection_onError() throws Exception {
-        when(connection.execute(gmCommand)).thenThrow(new GMException(""));
-        try {
-            sut.execute(gmCommand);
-            Assert.fail("shoud get exeception here.");
-            // SUPPRESS CHECKSTYLE EmptyBlock BECAUSE test
-        } catch (GMException e) {
+        when(connection.execute(GM_COMMAND)).thenReturn(expected);
+        try (GMConnection p = sut.getConnection()) {
+            assertThat(p.execute(GM_COMMAND)).isEqualTo(expected);
         }
-
-        verify(pool).returnObject(connection);
+        verify(connection).execute(GM_COMMAND);
     }
 
     @Test
-    public void executeByList_returnBorrowedConnection_onError() throws Exception {
-        final List<String> command = Arrays.asList(gmCommand);
-        when(connection.execute(command)).thenThrow(new GMException(""));
-        try {
-            sut.execute(command);
-            Assert.fail("shoud get exeception here.");
-            // SUPPRESS CHECKSTYLE EmptyBlock BECAUSE test
-        } catch (GMException e) {
+    void getConnection_executeByList_delegatesToBorrowedConnection() throws Exception {
+        String expected = "result 9465";
+        List<String> command = List.of(GM_COMMAND);
+        when(connection.execute(command)).thenReturn(expected);
+        try (GMConnection p = sut.getConnection()) {
+            assertThat(p.execute(command)).isEqualTo(expected);
         }
-
-        verify(pool).returnObject(connection);
+        verify(connection).execute(command);
     }
 
+    @Test
+    void execute_chokes_whenBorrowObjectChokes() throws Exception {
+        when(pool.borrowObject()).thenThrow(new GMServiceException(CREATE_PROCESS_FAILURE));
+        assertThatThrownBy(() -> sut.execute(GM_COMMAND))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining(CREATE_PROCESS_FAILURE);
+    }
+
+    @Test
+    void executeByList_chokes_whenBorrowObjectChokes() throws Exception {
+        when(pool.borrowObject()).thenThrow(new GMServiceException(CREATE_PROCESS_FAILURE));
+        assertThatThrownBy(() -> sut.execute(List.of(GM_COMMAND)))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining(CREATE_PROCESS_FAILURE);
+    }
+
+    @Test
+    void execute_delegatesToBorrowedConnection() throws Exception {
+        String expected = "result 9465";
+        when(connection.execute(GM_COMMAND)).thenReturn(expected);
+        assertThat(sut.execute(GM_COMMAND)).isEqualTo(expected);
+        verify(connection).execute(GM_COMMAND);
+        verify(pool).releaseObject(connection);
+    }
+
+    @Test
+    void executeByList_delegatesToBorrowedConnection() throws Exception {
+        String expected = "result 9465";
+        List<String> command = List.of(GM_COMMAND);
+        when(connection.execute(command)).thenReturn(expected);
+        assertThat(sut.execute(command)).isEqualTo(expected);
+        verify(connection).execute(command);
+        verify(pool).releaseObject(connection);
+    }
+
+    @Test
+    void execute_releasesBorrowedConnection_onError() throws Exception {
+        when(connection.execute(GM_COMMAND)).thenThrow(new GMException("bad"));
+        assertThatThrownBy(() -> sut.execute(GM_COMMAND)).isInstanceOf(GMException.class);
+        verify(pool).releaseObject(connection);
+    }
+
+    @Test
+    void execute_preservesOriginalException_whenConnectionBecomesUnhealthy() throws Exception {
+        GMConnectionPoolConfig config = new GMConnectionPoolConfig();
+        try (PooledGMService realService = new PooledGMService(config)) {
+            ReaderWriterProcess process = mock(ReaderWriterProcess.class);
+            when(process.isAlive()).thenReturn(true);
+            when(process.getWriter()).thenReturn(mock(java.io.Writer.class));
+            java.io.BufferedReader reader = mock(java.io.BufferedReader.class);
+            when(reader.readLine()).thenThrow(new IllegalStateException("original root cause"));
+            when(process.getReader()).thenReturn(reader);
+            GMProcessFactory factory = mock(GMProcessFactory.class);
+            when(factory.getProcess()).thenReturn(process);
+            realService.setProcessFactoryBuilder(path -> factory);
+
+            assertThatThrownBy(() -> realService.execute(GM_COMMAND))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("original root cause");
+            verify(process).destroy();
+            assertThat(realService.getNumActive()).isZero();
+        }
+    }
+
+    @Test
+    void close_closesUnderlyingPool() {
+        sut.close();
+        verify(pool).close();
+    }
+
+    @Test
+    void metrics_delegateToPool() {
+        when(pool.getNumActive()).thenReturn(2);
+        when(pool.getNumIdle()).thenReturn(3);
+        when(pool.getNumWaiters()).thenReturn(1);
+
+        assertThat(sut.getNumActive()).isEqualTo(2);
+        assertThat(sut.getNumIdle()).isEqualTo(3);
+        assertThat(sut.getNumWaiters()).isEqualTo(1);
+    }
 }

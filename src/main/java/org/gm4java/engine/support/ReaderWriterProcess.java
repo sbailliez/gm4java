@@ -19,31 +19,36 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Writer;
 
-import javax.annotation.Nonnull;
-
 /**
  * An abstraction for a connected process with reader and writer.
  * <p>
  * This is to isolate parts that are hard to test.
- * 
+ *
  * @author Ken
- * 
  */
 interface ReaderWriterProcess {
     /**
      * A factory interface for better test isolation.
      */
+    @FunctionalInterface
     interface Factory {
-        // The factory method is thread safe.
-        @Nonnull
-        ReaderWriterProcess getProcess(@Nonnull String... command) throws IOException;
+        /**
+         * Starts a new connected process for the given command. Implementations must be thread safe.
+         *
+         * @param command
+         *            the command and arguments to execute
+         * @return the connected process
+         * @throws IOException
+         *             if the process cannot be started
+         */
+        ReaderWriterProcess getProcess(String... command) throws IOException;
     }
 
-    @Nonnull
     Writer getWriter();
 
-    @Nonnull
     BufferedReader getReader();
+
+    boolean isAlive();
 
     void destroy();
 }

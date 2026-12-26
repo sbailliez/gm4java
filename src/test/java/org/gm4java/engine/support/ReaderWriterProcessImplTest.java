@@ -15,25 +15,22 @@
  */
 package org.gm4java.engine.support;
 
-import static org.hamcrest.MatcherAssert.*;
-import static org.hamcrest.Matchers.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-import org.junit.Assert;
-import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.rules.ExpectedException;
-import org.junit.runner.RunWith;
-import org.mockito.Matchers;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -42,163 +39,136 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Test cases for {@link ReaderWriterProcessImpl}.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
-@RunWith(PowerMockRunner.class)
-@PrepareForTest({ ProcessBuilder.class, ReaderWriterProcessImpl.class, LoggerFactory.class })
-public class ReaderWriterProcessImplTest {
-    private static final String text = "some string";
-    @Rule
-    public ExpectedException exception = ExpectedException.none();
+@ExtendWith(MockitoExtension.class)
+class ReaderWriterProcessImplTest {
+    private static final String TEXT = "some string with café";
 
     @Mock
-    protected OutputStream outputStream;
+    private OutputStream outputStream;
     @Mock
-    protected InputStream inputStream;
-    private ProcessBuilder builder;
+    private InputStream inputStream;
     @Mock
     private Process process;
 
-    private ReaderWriterProcess sut;
-
-    private static Logger logger;
-
-    @BeforeClass
-    public static void init() throws Exception {
-        PowerMockito.mockStatic(LoggerFactory.class);
-        logger = mock(Logger.class);
-        when(LoggerFactory.getLogger(ReaderWriterProcessImpl.class)).thenReturn(logger);
+    @BeforeEach
+    void setup() {
+        lenient().when(process.getInputStream()).thenReturn(inputStream);
+        lenient().when(process.getOutputStream()).thenReturn(outputStream);
     }
 
-    @Before
-    public void setup() throws Exception {
-        reset(logger);
-        MockitoAnnotations.initMocks(this);
-        builder = PowerMockito.mock(ProcessBuilder.class);
-        when(builder.command(Matchers.<String[]> anyObject())).thenReturn(builder);
-        when(builder.redirectErrorStream(true)).thenReturn(builder);
-        when(builder.start()).thenReturn(process);
-        PowerMockito.whenNew(ProcessBuilder.class).withNoArguments().thenReturn(builder);
+    private ReaderWriterProcessImpl sut() {
+        return new ReaderWriterProcessImpl(process);
     }
 
-    private InputStream mockInput() throws Exception {
-        doCallRealMethod().when(inputStream).read(Matchers.<byte[]> any(), anyInt(), anyInt());
-        doCallRealMethod().when(inputStream).read(Matchers.<byte[]> any());
-        return inputStream;
-    }
-
-    private OutputStream mockOutput() throws Exception {
-        doCallRealMethod().when(outputStream).write(Matchers.<byte[]> any(), anyInt(), anyInt());
-        doCallRealMethod().when(outputStream).write(Matchers.<byte[]> any());
-        return outputStream;
-    }
-
-    private ReaderWriterProcess sut() throws Exception {
-        return sut(mockInput(), mockOutput());
-    }
-
-    private ReaderWriterProcess sut(InputStream in, OutputStream out) throws Exception {
+    private ReaderWriterProcessImpl sut(InputStream in, OutputStream out) {
         when(process.getInputStream()).thenReturn(in);
         when(process.getOutputStream()).thenReturn(out);
-        sut = ReaderWriterProcessImpl.FACTORY.getProcess("any");
-        return sut;
+        return new ReaderWriterProcessImpl(process);
     }
 
     @Test
-    public void getWriter__write_chokes_onStreamError() throws Exception {
-        doThrow(new IOException()).when(outputStream).write(anyInt());
-        exception.expect(IOException.class);
+    void constructor_rejectsEmptyCommand() {
+        assertThatThrownBy(ReaderWriterProcessImpl::new).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void getWriter_write_chokes_onStreamError() throws Exception {
+        doCallRealMethod().when(outputStream).write(any(byte[].class), anyInt(), anyInt());
+        doThrow(new IOException("write failed")).when(outputStream).write(anyInt());
 
         Writer writer = sut().getWriter();
-        writer.write(text);
-        writer.flush();
+        writer.write(TEXT);
+        assertThatThrownBy(writer::flush).isInstanceOf(IOException.class);
     }
 
     @Test
-    public void getWriter__write_sendStringToStream() throws Exception {
+    void getWriter_write_sendsUtf8StringToStream() throws Exception {
         ByteArrayOutputStream stream = new ByteArrayOutputStream();
 
-        Writer writer = sut(mockInput(), stream).getWriter();
-        writer.write(text);
+        Writer writer = sut(inputStream, stream).getWriter();
+        writer.write(TEXT);
         writer.flush();
 
-        assertThat(stream.toByteArray(), equalTo(text.getBytes()));
+        assertThat(stream.toByteArray()).isEqualTo(TEXT.getBytes(StandardCharsets.UTF_8));
     }
 
     @Test
-    public void getReader_read_chokes_onStreamError() throws Exception {
-        doThrow(new IOException()).when(inputStream).read();
-        exception.expect(IOException.class);
+    void getReader_read_chokes_onStreamError() throws Exception {
+        doCallRealMethod().when(inputStream).read(any(byte[].class), anyInt(), anyInt());
+        doThrow(new IOException("read failed")).when(inputStream).read();
 
         BufferedReader reader = sut().getReader();
-        reader.readLine();
+        assertThatThrownBy(reader::readLine).isInstanceOf(IOException.class);
     }
 
     @Test
-    public void getReader_read_receiveStringFromStream() throws Exception {
-        ByteArrayInputStream stream = new ByteArrayInputStream(text.getBytes());
+    void getReader_read_receivesUtf8StringFromStream() throws Exception {
+        ByteArrayInputStream stream = new ByteArrayInputStream(TEXT.getBytes(StandardCharsets.UTF_8));
 
-        BufferedReader reader = sut(stream, mockOutput()).getReader();
-        String result = reader.readLine();
-
-        assertThat(result, equalTo(text));
+        BufferedReader reader = sut(stream, outputStream).getReader();
+        assertThat(reader.readLine()).isEqualTo(TEXT);
     }
 
     @Test
-    public void destroy_destroysProcess() throws Exception {
+    void isAlive_delegatesToProcess() {
+        when(process.isAlive()).thenReturn(true, false);
+        ReaderWriterProcessImpl impl = sut();
+        assertThat(impl.isAlive()).isTrue();
+        assertThat(impl.isAlive()).isFalse();
+    }
+
+    @Test
+    void destroy_destroysProcessAndClosesStreams() throws Exception {
         sut().destroy();
 
         verify(process).destroy();
+        verify(inputStream, atLeastOnce()).close();
+        verify(outputStream, atLeastOnce()).close();
     }
 
     @Test
-    public void destroy_closesStreams() throws Exception {
-        sut().destroy();
-
-        verify(inputStream).close();
-        verify(outputStream).close();
-    }
-
-    @Test
-    public void destroy_destroys_onStreamError() throws Exception {
-        doThrow(new AssertionError()).when(outputStream).close();
-
-        try {
-            sut().destroy();
-            Assert.fail("exepect exception");
-            // SUPPRESS CHECKSTYLE EmptyBlock BECAUSE test
-        } catch (Throwable e) {
-        }
-
-        verify(process).destroy();
-    }
-
-    @Test
-    public void destroy_destroysAndCloses_onOutputStreamException() throws Exception {
-        final RuntimeException ex = new RuntimeException(text);
-        doThrow(ex).when(outputStream).close();
+    void destroy_forciblyDestroysProcess_ifStillAliveAfterGracePeriod() throws Exception {
+        when(process.isAlive()).thenReturn(true);
+        when(process.waitFor(any(Long.class), any())).thenReturn(false);
 
         sut().destroy();
 
         verify(process).destroy();
-        verify(inputStream).close();
-        verify(logger).debug(text, ex);
+        verify(process).destroyForcibly();
     }
 
     @Test
-    public void destroy_destroysAndCloses_onInputStreamException() throws Exception {
-        final IOException ex = new IOException(text);
-        doThrow(ex).when(inputStream).close();
+    void destroy_destroys_onStreamError() throws Exception {
+        doThrow(new AssertionError("fatal close")).when(outputStream).close();
+
+        assertThatThrownBy(() -> sut().destroy()).isInstanceOf(AssertionError.class);
+        verify(process).destroy();
+    }
+
+    @Test
+    void destroy_destroysAndCloses_onOutputStreamException() throws Exception {
+        doThrow(new RuntimeException(TEXT)).when(outputStream).close();
 
         sut().destroy();
 
         verify(process).destroy();
-        verify(outputStream).close();
-        verify(logger).debug(text, ex);
+        verify(inputStream, atLeastOnce()).close();
+    }
+
+    @Test
+    void destroy_destroysAndCloses_onInputStreamException() throws Exception {
+        doThrow(new IOException(TEXT)).when(inputStream).close();
+
+        sut().destroy();
+
+        verify(process).destroy();
+        verify(outputStream, atLeastOnce()).close();
     }
 }

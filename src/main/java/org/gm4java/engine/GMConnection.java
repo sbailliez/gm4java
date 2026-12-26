@@ -22,16 +22,16 @@ package org.gm4java.engine;
  * the life cycle to terminate the physical GraphicsMagick process quickly.
  * <p>
  * Implementations of this interface are typical not thread safe in nature unless otherwise stated.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
-public interface GMConnection extends GMExecutor {
+public interface GMConnection extends GMExecutor, AutoCloseable {
     /**
      * Close {@linkplain GMConnection} and destroy the underlying GraphicsMagick process.
-     * 
+     *
      * @throws GMServiceException
      *             when there is error communicating with the underlying GraphicsMagick process
      */
+    @Override
     void close() throws GMServiceException;
 }

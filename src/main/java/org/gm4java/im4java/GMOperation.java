@@ -15,23 +15,23 @@
  */
 package org.gm4java.im4java;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 
-import javax.annotation.CheckForNull;
-
 /**
- * 
- * This class extends the im4java version of GMOperation and provide a list of convenience methods to ease the
+ * This class extends the im4java version of GMOperation and provides a list of convenience methods to ease the
  * construction of the image command for GraphicsMagick.
- * 
+ *
  * @author Michael Magpayo
- * 
  */
 public class GMOperation extends org.im4java.core.GMOperation {
 
@@ -46,13 +46,13 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
         private final String annotation;
 
-        private RotationAnnotation(final String annotation) {
+        RotationAnnotation(final String annotation) {
             this.annotation = annotation;
         }
 
         /**
          * Serializes option for GraphicsMagick command-line.
-         * 
+         *
          * @return Annotation to append to geometry specification
          */
         public String asAnnotation() {
@@ -102,13 +102,13 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
         private final String annotation;
 
-        private GeometryAnnotation(final String annotation) {
+        GeometryAnnotation(final String annotation) {
             this.annotation = annotation;
         }
 
         /**
          * Serializes option for GraphicsMagick command-line.
-         * 
+         *
          * @return Annotation to append to geometry specification
          */
         public String asAnnotation() {
@@ -117,11 +117,17 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
         /**
          * Ensure that the {@code used} annotations are a valid set of annotations.
-         * 
+         *
          * @param used
          *            Annotation set to scan.
          */
         static void validate(final Collection<GeometryAnnotation> used) {
+            if (used.isEmpty()) {
+                throw new IllegalArgumentException("One of the following geometry annotations must be used: "
+                        + join(EnumSet.of(GeometryAnnotation.FillUsingAspectRatio,
+                                GeometryAnnotation.FitUsingAspectRatio, GeometryAnnotation.ForceDimensions), "or"));
+            }
+
             // '<' and '>' annotations
             throwMutuallyExclusiveException(used, false,
                     EnumSet.of(GeometryAnnotation.DownsizeOnly, GeometryAnnotation.UpsizeOnly));
@@ -141,7 +147,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
             matched.retainAll(mutuallyExclusive);
             if (matched.size() > 1) {
                 throw new IllegalArgumentException("Geometry annotations " + join(matched, "and")
-                        + "are mutually exclusive");
+                        + " are mutually exclusive");
             }
             if (shouldHaveAtLeastOne && (matched.size() != 1)) {
                 throw new IllegalArgumentException("One of the following geometry annotations must be used: "
@@ -150,8 +156,14 @@ public class GMOperation extends org.im4java.core.GMOperation {
         }
 
         private static String join(Collection<?> set, String andOr) {
-            StringBuffer buf = new StringBuffer();
+            if (set.isEmpty()) {
+                return "";
+            }
             Iterator<?> i = set.iterator();
+            if (set.size() == 1) {
+                return String.valueOf(i.next());
+            }
+            StringBuilder buf = new StringBuilder();
             for (int n = set.size() - 2; n > 0; n--) {
                 buf.append(i.next()).append(", ");
             }
@@ -162,8 +174,9 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
     /**
      * Limits the number of threads used by the GraphicsMagick process during execution. Note that no validation is
-     * made, so ensure that the value is a non-positive integer presumably less than the maximum CPU cores on the host.
-     * 
+     * made, so ensure that the value is a positive integer presumably less than or equal to the maximum CPU cores on
+     * the host.
+     *
      * @param threadsPerProcess
      *            Number of threads to use per process.
      * @return Builder object for chained options setup.
@@ -178,7 +191,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
     /**
      * Resize source to desired target dimensions, using default resizing filter algorithm.
-     * 
+     *
      * @param width
      *            Length in pixels of the target image's width.
      * @param height
@@ -196,7 +209,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
     /**
      * Scale source to desired target dimensions, using simplified resizing algorithm with pixel averaging.
-     * 
+     *
      * @param width
      *            Length in pixels of the target image's width.
      * @param height
@@ -214,7 +227,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
     /**
      * Rotates the image, with empty triangles back-filled using default background color.
-     * 
+     *
      * @param degrees
      *            The angle by which the image should be rotated. Positive numbers indicate clockwise direction;
      *            negative numbers indicate counterclockwise direction.
@@ -228,14 +241,14 @@ public class GMOperation extends org.im4java.core.GMOperation {
         }
         final List<String> args = getCmdArgs();
         args.add("-rotate");
-        args.add(String.format(Locale.ENGLISH,"%.1f%s", degrees, annotation.asAnnotation()));
+        args.add(String.format(Locale.ENGLISH, "%.1f%s", degrees, annotation.asAnnotation()));
         return this;
     }
 
     /**
      * Defines the gravity for geometry-based operations. See documentation for more details, as this option works in
      * conjunction with various options in different ways.
-     * 
+     *
      * @param value
      *            Gravity value to use, defining the coordinate system to use.
      * @return Builder object for chained options setup.
@@ -250,7 +263,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
     /**
      * Convert the image to grayscale (i.e. replace color encoding with smaller gray encoding).
-     * 
+     *
      * @param depth
      *            the depth of the grayscale
      * @return Builder object for chained options setup.
@@ -263,7 +276,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
     /**
      * Strips out ICC profiles.
-     * 
+     *
      * @return Builder object for chained options setup.
      */
     public GMOperation stripProfiles() {
@@ -275,7 +288,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
     /**
      * Defines font for text overlay.
-     * 
+     *
      * @param style
      *            Text font style (system-dependent based on installed fonts).
      * @param size
@@ -299,8 +312,8 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
     /**
      * Draws text overlay on image with the upper-right corner defined by the {@code offsetX} and {@code offsetY}
-     * parameters. Note that {@link#gravity(Gravity)} will affect how the offset values are interpreted.
-     * 
+     * parameters. Note that {@link #gravity(Gravity)} will affect how the offset values are interpreted.
+     *
      * @param text
      *            Text to write.
      * @param offsetX
@@ -313,13 +326,13 @@ public class GMOperation extends org.im4java.core.GMOperation {
         if (isBlank(text)) {
             throw new IllegalArgumentException("Text string must be defined");
         }
-        draw(String.format(Locale.ENGLISH,"text %d %d '%s'", offsetX, offsetY, text));
+        draw(String.format(Locale.ENGLISH, "text %d %d '%s'", offsetX, offsetY, text));
         return this;
     }
 
     /**
      * Specifies the source image to convert.
-     * 
+     *
      * @param file
      *            Source image file to convert.
      * @param width
@@ -332,8 +345,8 @@ public class GMOperation extends org.im4java.core.GMOperation {
      * @throws IOException
      *             when the source file does not exist.
      */
-    public GMOperation source(final File file, @CheckForNull final Integer width, @CheckForNull final Integer height)
-            throws IOException {
+    public GMOperation source(@Nullable final File file, @Nullable final Integer width,
+            @Nullable final Integer height) throws IOException {
         if (file != null && !file.exists()) {
             throw new IOException("Source file '" + file + "' does not exist");
         }
@@ -344,13 +357,39 @@ public class GMOperation extends org.im4java.core.GMOperation {
     }
 
     /**
+     * Specifies the source image path to convert.
+     *
+     * @param path
+     *            Source image path to convert.
+     * @param width
+     *            Length in pixels of the source image's width; if {@code null} or negative, the in-memory size
+     *            definition is omitted. Optional.
+     * @param height
+     *            Length in pixels of the source image's height; if {@code null} or negative, the in-memory size
+     *            definition is omitted. Optional.
+     * @return Builder object for chained options setup.
+     * @throws IOException
+     *             when the source file does not exist.
+     */
+    public GMOperation source(@Nullable final Path path, @Nullable final Integer width,
+            @Nullable final Integer height) throws IOException {
+        if (path != null && !Files.exists(path)) {
+            throw new IOException("Source file '" + path + "' does not exist");
+        }
+        if ((width != null) && (height != null) && (width > 0) && (height > 0)) {
+            size(width, height);
+        }
+        return addImage(path);
+    }
+
+    /**
      * Add image to operation.
-     * 
+     *
      * @param file
      *            image file to be added.
      * @return Builder object for chained options setup.
      */
-    public GMOperation addImage(final File file) {
+    public GMOperation addImage(@Nullable final File file) {
         if (file == null) {
             throw new IllegalArgumentException("file must be defined");
         }
@@ -359,8 +398,23 @@ public class GMOperation extends org.im4java.core.GMOperation {
     }
 
     /**
+     * Add image path to operation.
+     *
+     * @param path
+     *            image path to be added.
+     * @return Builder object for chained options setup.
+     */
+    public GMOperation addImage(@Nullable final Path path) {
+        if (path == null) {
+            throw new IllegalArgumentException("file must be defined");
+        }
+        getCmdArgs().add(path.toString());
+        return this;
+    }
+
+    /**
      * Add raw text to the list of arguments.
-     * 
+     *
      * @param arg
      *            argument to add
      * @return Builder object for chained options setup.
@@ -372,7 +426,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
 
     /**
      * Add option -quality to the GraphicsMagick commandline (see the documentation of GraphicsMagick for details).
-     * 
+     *
      * @param quality
      *            the quality of the image from 0 - 100
      * @return Builder object for chained options setup
@@ -400,8 +454,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
         return buf.toString();
     }
 
-    private static boolean isBlank(String s) {
-        return (s == null) || s.length() == 0;
+    private static boolean isBlank(@Nullable String s) {
+        return s == null || s.isBlank();
     }
-
 }

@@ -20,74 +20,77 @@ import org.gm4java.engine.GMExecutor;
 import org.im4java.core.ImageCommand;
 import org.im4java.process.ErrorConsumer;
 import org.im4java.process.OutputConsumer;
+import org.jspecify.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedList;
-
-import javax.annotation.Nonnull;
+import java.util.Objects;
 
 /**
- * 
  * This class wraps the GM command in interactive or batch mode.
  * <p>
  * Note: Does not support asynchronous mode; Does not support BufferedImage as output.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
 public class GMBatchCommand extends ImageCommand {
     private final GMExecutor executor;
-    private OutputConsumer outputConsumer;
-    private ErrorConsumer errorConsumer;
+    private @Nullable OutputConsumer outputConsumer;
+    private @Nullable ErrorConsumer errorConsumer;
 
     /**
      * Construct a new instance of {@link GMBatchCommand} that uses given executor to execute specified command.
-     * 
+     *
      * @param executor
      *            executor to execute the command
      * @param command
      *            command to be executed.
      */
-    public GMBatchCommand(@Nonnull GMExecutor executor, @Nonnull String command) {
-        super(command);
-        this.executor = executor;
+    public GMBatchCommand(GMExecutor executor, String command) {
+        super(Objects.requireNonNull(command, "command"));
+        this.executor = Objects.requireNonNull(executor, "executor");
     }
 
     /**
      * {@inheritDoc}
      */
     @Override
-    public void setOutputConsumer(@Nonnull OutputConsumer pOutputConsumer) {
+    public void setOutputConsumer(@Nullable OutputConsumer pOutputConsumer) {
         super.setOutputConsumer(pOutputConsumer);
-        outputConsumer = pOutputConsumer;
+        this.outputConsumer = pOutputConsumer;
     }
 
     /**
      * {@inheritDoc}
      */
     @Override
-    public void setErrorConsumer(@Nonnull ErrorConsumer pErrorConsumer) {
+    public void setErrorConsumer(@Nullable ErrorConsumer pErrorConsumer) {
         super.setErrorConsumer(pErrorConsumer);
         this.errorConsumer = pErrorConsumer;
     }
 
     /**
      * {@inheritDoc}
-     * 
+     * <p>
      * This implementation uses {@link GMExecutor} to execute the command.
      */
     @Override
-    protected int run(@Nonnull LinkedList<String> pArgs) throws Exception {
-
+    protected int run(LinkedList<String> pArgs) throws Exception {
         int rc;
         try {
             String result = executor.execute(pArgs);
-            if (outputConsumer != null && result != null) outputConsumer.consumeOutput(stringToStream(result));
+            if (outputConsumer != null && result != null) {
+                outputConsumer.consumeOutput(stringToStream(result));
+            }
             rc = 0;
         } catch (GMException e) {
-            if (errorConsumer != null) errorConsumer.consumeError(stringToStream(e.getMessage()));
-            else throw e;
+            if (errorConsumer != null) {
+                errorConsumer.consumeError(stringToStream(e.getMessage()));
+            } else {
+                throw e;
+            }
             rc = 1;
         }
         finished(rc);
@@ -98,19 +101,19 @@ public class GMBatchCommand extends ImageCommand {
      * Unlike other implementation of {@link ImageCommand}, {@link GMBatchCommand} uses {@link GMExecutor} instead of
      * starting a new GraphicsMagick process. This makes {@link #setSearchPath(String)} method useless. Calling this
      * method always result in {@link UnsupportedOperationException}.
-     * 
+     *
      * @param pSearchPath
      *            not used
      */
     @Override
     @Deprecated
-    public void setSearchPath(String pSearchPath) {
+    public void setSearchPath(@Nullable String pSearchPath) {
         throw new UnsupportedOperationException("GMBatchCommand does not support setSearchPath because it uses the"
                 + " GMExecutor passed to the constructor instead of starting a GraphicsMagick process itself.");
     }
 
-    @Nonnull
-    private InputStream stringToStream(@Nonnull String s) {
-        return new ByteArrayInputStream(s.getBytes());
+    private static InputStream stringToStream(@Nullable String s) {
+        byte[] bytes = s == null ? new byte[0] : s.getBytes(StandardCharsets.UTF_8);
+        return new ByteArrayInputStream(bytes);
     }
 }

@@ -15,8 +15,10 @@
  */
 /**
  * Defines the API of the gm4java engine.
- * 
+ *
  * @author Kenneth Xu
  */
+@NullMarked
 package org.gm4java.engine;
 
+import org.jspecify.annotations.NullMarked;

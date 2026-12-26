@@ -15,23 +15,39 @@
  */
 package org.gm4java.engine.support;
 
-import static org.hamcrest.MatcherAssert.*;
-import static org.hamcrest.Matchers.*;
-import static org.mockito.Matchers.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
-import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
-import org.junit.Before;
-import org.junit.Test;
-import org.mockito.Matchers;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
-public class GMProcessFactoryImplTest {
+@ExtendWith(MockitoExtension.class)
+class GMProcessFactoryImplTest {
 
     @Mock
     private ReaderWriterProcess.Factory factory;
@@ -47,106 +63,128 @@ public class GMProcessFactoryImplTest {
 
     private GMProcessFactoryImpl sut;
 
-    @Before
-    public void setUp() throws Exception {
-        MockitoAnnotations.initMocks(this);
-        when(factory.getProcess(Matchers.<String[]> anyVararg())).thenReturn(mock(ReaderWriterProcess.class));
-        when(factory.getProcess(Matchers.anyString(), eq("version"))).thenReturn(process);
+    @BeforeEach
+    void setUp() throws Exception {
+        lenient().when(factory.getProcess(any(String[].class))).thenReturn(mock(ReaderWriterProcess.class));
+        lenient().when(factory.getProcess(anyString(), eq("version"))).thenReturn(process);
         this.sut = new GMProcessFactoryImpl(factory, gmPath);
     }
 
     @Test
-    public void builder_returnsFactory() throws Exception {
-        GMProcessFactory sut = GMProcessFactoryImpl.BUILDER.buildFactory(gmPath);
-        assertThat(sut.getGMPath(), equalTo(gmPath));
-    }
-
-    @Test(expected = RuntimeException.class)
-    public void getVersion_chokes_onEmptyResponseFromGM() throws Exception {
-        when(process.getReader()).thenReturn(new BufferedReader(new StringReader("")));
-        sut.getVersion();
-    }
-
-    @Test(expected = RuntimeException.class)
-    public void getVersion_chokes_whenFailedToStartGMProcess() throws Exception {
-        when(factory.getProcess(Matchers.<String[]> anyVararg())).thenThrow(new IOException());
-        sut.getVersion();
+    void builder_returnsFactory() {
+        GMProcessFactory built = GMProcessFactoryImpl.BUILDER.buildFactory(gmPath);
+        assertThat(built.getGMPath()).isEqualTo(gmPath);
     }
 
     @Test
-    public void getVersion_callsGMProcessAndExtractVersion() throws Exception {
+    void getVersion_chokes_onEmptyResponseFromGM() {
+        when(process.getReader()).thenReturn(new BufferedReader(new StringReader("")));
+        assertThatThrownBy(() -> sut.getVersion())
+                .isInstanceOf(RuntimeException.class)
+                .hasCauseInstanceOf(IOException.class);
+        verify(process).destroy();
+    }
+
+    @Test
+    void getVersion_chokes_onMalformedVersionLine() {
+        when(process.getReader()).thenReturn(new BufferedReader(new StringReader("InvalidBanner")));
+        assertThatThrownBy(() -> sut.getVersion())
+                .isInstanceOf(RuntimeException.class)
+                .hasCauseInstanceOf(IOException.class);
+        verify(process).destroy();
+    }
+
+    @Test
+    void getVersion_chokes_whenFailedToStartGMProcess() throws Exception {
+        when(factory.getProcess(any(String[].class))).thenThrow(new IOException("not found"));
+        assertThatThrownBy(() -> sut.getVersion()).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void getVersion_callsGMProcessAndExtractsVersion() throws Exception {
         when(process.getReader()).thenReturn(new BufferedReader(new StringReader(fakeGMOutput())));
 
-        DefaultArtifactVersion result = sut.getVersion();
-        assertThat(result, notNullValue());
-        assertThat(result.toString(), equalTo(version));
+        GMVersion result = sut.getVersion();
+        assertThat(result).isEqualTo(GMVersion.parse(version));
 
         verify(factory).getProcess(gmPath, "version");
+        verify(process).destroy();
     }
 
     @Test
-    public void getVersion_callsGMProcessOnlyOnce() throws Exception {
+    void getVersion_callsGMProcessOnlyOnce() throws Exception {
         version = "1.1.1";
         when(process.getReader()).thenReturn(new BufferedReader(new StringReader(fakeGMOutput())));
 
-        DefaultArtifactVersion result = sut.getVersion(); // 1st call
-        assertThat(sut.getVersion(), is(result)); // 2nd call
-
-        assertThat(result, notNullValue());
-        assertThat(result.toString(), equalTo(this.version));
+        GMVersion result = sut.getVersion();
+        assertThat(sut.getVersion()).isSameAs(result);
+        assertThat(result.toString()).isEqualTo(this.version);
 
         verify(factory, times(1)).getProcess(gmPath, "version");
     }
 
     @Test
-    public void getGMPath_returnsPathPassedToConstructor() {
-        String result = sut.getGMPath();
+    void getVersion_isThreadSafeAndDetectsOnlyOnce() throws Exception {
+        version = "1.3.49";
+        when(process.getReader()).thenAnswer(invocation -> new BufferedReader(new StringReader(fakeGMOutput())));
 
-        assertThat(result, equalTo(gmPath));
+        int threads = 8;
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<GMVersion>> futures = new ArrayList<>();
+        try (ExecutorService executor = Executors.newFixedThreadPool(threads)) {
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit((Callable<GMVersion>) () -> {
+                    start.await();
+                    return sut.getVersion();
+                }));
+            }
+            start.countDown();
+            for (Future<GMVersion> future : futures) {
+                assertThat(future.get()).isEqualTo(new GMVersion(1, 3, 49));
+            }
+        }
+        verify(factory, times(1)).getProcess(gmPath, "version");
+    }
 
-        final String expectedPath = "new path";
+    @Test
+    void getGMPath_returnsPathPassedToConstructor() {
+        assertThat(sut.getGMPath()).isEqualTo(gmPath);
+
+        String expectedPath = "new path";
         sut = new GMProcessFactoryImpl(factory, expectedPath);
+        assertThat(sut.getGMPath()).isEqualTo(expectedPath);
+    }
 
-        result = sut.getGMPath();
-        assertThat(result, equalTo(expectedPath));
+    @ParameterizedTest
+    @ValueSource(strings = { "1.3.22", "1.3.49", "1.10.1", "2.0.0" })
+    void getProcess_doesNotUseSafeMode_onModernVersions(String gmVersion) throws Exception {
+        getProcessVersionTest(gmVersion, GMProcessFactoryImpl.getGMCommand(gmPath));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "1.3.21", "1.3.3", "1.0.0" })
+    void getProcess_usesSafeMode_onOlderVersions(String gmVersion) throws Exception {
+        getProcessVersionTest(gmVersion, GMProcessFactoryImpl.getGMCommandSafeMode(gmPath));
     }
 
     @Test
-    public void getProcess_doesNotUseSafeMode_onVersion_1_3_22() throws Exception {
-        getProcessVersionTest("1.3.22", GMProcessFactoryImpl.getGMCommand(gmPath));
+    void gmVersion_parsesAndComparesProperly() {
+        assertThat(GMVersion.parse("1.3.21")).isLessThan(GMVersion.parse("1.3.22"));
+        assertThat(GMVersion.parse("1.3.22")).isLessThan(GMVersion.parse("1.3.49"));
+        assertThat(GMVersion.parse("1.3.49")).isLessThan(GMVersion.parse("1.10.1"));
+        assertThat(GMVersion.parse("1.10.1")).isLessThan(GMVersion.parse("2.0.0"));
+        assertThat(GMVersion.parse("1.4")).isEqualTo(new GMVersion(1, 4, 0));
+        assertThat(GMVersion.parse("1.3.49-beta1")).isEqualTo(new GMVersion(1, 3, 49));
+        assertThatThrownBy(() -> GMVersion.parse("not-a-version")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMVersion.parse("   ")).isInstanceOf(IllegalArgumentException.class);
     }
 
-    @Test
-    public void getProcess_doesNotUseSafeMode_onVersion_1_10_1() throws Exception {
-        getProcessVersionTest("1.10.1", GMProcessFactoryImpl.getGMCommand(gmPath));
-    }
-
-    @Test
-    public void getProcess_doesNotUseSafeMode_onVersion_2_0_0() throws Exception {
-        getProcessVersionTest("2.0.0", GMProcessFactoryImpl.getGMCommand(gmPath));
-    }
-
-    @Test
-    public void getProcess_usesSafeMode_onVersion_1_3_21() throws Exception {
-        getProcessVersionTest("1.3.21", GMProcessFactoryImpl.getGMCommandSafeMode(gmPath));
-    }
-
-    @Test
-    public void getProcess_usesSafeMode_onVersion_1_3_3() throws Exception {
-        getProcessVersionTest("1.3.3", GMProcessFactoryImpl.getGMCommandSafeMode(gmPath));
-    }
-
-    @Test
-    public void getProcess_usesSafeMode_onVersion_1_0_0() throws Exception {
-        getProcessVersionTest("1.0.0", GMProcessFactoryImpl.getGMCommandSafeMode(gmPath));
-    }
-
-    private void getProcessVersionTest(String version, String[] gmCommand) throws Exception {
-        this.version = version;
+    private void getProcessVersionTest(String gmVersion, String[] gmCommand) throws Exception {
+        this.version = gmVersion;
         when(process.getReader()).thenReturn(new BufferedReader(new StringReader(fakeGMOutput())));
 
         ReaderWriterProcess result = sut.getProcess();
-        assertThat(result, notNullValue());
+        assertThat(result).isNotNull();
 
         verify(factory).getProcess(gmPath, "version");
         verify(factory).getProcess(gmCommand);

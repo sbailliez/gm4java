@@ -15,16 +15,15 @@
  */
 package org.gm4java.engine;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.util.List;
 
-import javax.annotation.Nonnull;
-
 /**
  * An interface to execute command using the underlying GraphicsMagick Process.
- * 
+ *
  * @author Kenneth Xu
- * 
  */
 public interface GMExecutor {
     /**
@@ -36,29 +35,25 @@ public interface GMExecutor {
      * One way is to prepare entire command line with proper space separation of GraphicsMagick arguments and pass it as
      * one single string to command parameter. You don't need to use arguments parameter at all. Using this way, you
      * need to make sure special characters are escaped and arguments with space are quoted. e.g.,
-     * 
-     * <pre>
-     * <code>
+     *
+     * <pre>{@code
      * execute("convert in.png -draw \"text 50 100 \"\"NO IMAGE\"\"\" out.png");
-     * </code>
-     * </pre>
-     * 
+     * }</pre>
+     *
      * A better way is to pass the command and arguments separately. The same example can now be written as below.
      * Notice that you don't need to add the quotes and escape the quotes anymore.
-     * 
-     * <pre>
-     * <code>
+     *
+     * <pre>{@code
      * execute("convert", "in.png", "-draw", "text 50 100 \"NO IMAGE\"", "out.png");
-     * </code>
-     * </pre>
-     * 
+     * }</pre>
+     *
      * @param command
      *            the command to be executed
      * @param arguments
      *            arguments of the command.
      * @return the output from GraphicsMagick as the result of executing the command
      * @throws NullPointerException
-     *             when command is null
+     *             when command or any argument element is null
      * @throws IOException
      *             when GM encounter IO error executing the command
      * @throws GMException
@@ -67,17 +62,18 @@ public interface GMExecutor {
      *             when there is error communicating with the underlying GraphicsMagick process
      * @see #execute(List)
      */
-    String execute(@Nonnull String command, String... arguments) throws IOException, GMException, GMServiceException;
+    String execute(String command, String @Nullable ... arguments)
+            throws IOException, GMException, GMServiceException;
 
     /**
      * Executes the command using the underlying GraphicsMagick process. GraphicsMagick command and its arguments are
      * passed in as a list of strings.
-     * 
+     *
      * @param command
      *            the command and arguments to be executed
      * @return the output from GraphicsMagick as the result of executing the command
      * @throws NullPointerException
-     *             when command is null
+     *             when command or any command element is null
      * @throws IllegalArgumentException
      *             when command is an empty list.
      * @throws IOException
@@ -88,5 +84,5 @@ public interface GMExecutor {
      *             when there is error communicating with the underlying GraphicsMagick process
      * @see #execute(String, String...)
      */
-    String execute(@Nonnull List<String> command) throws IOException, GMException, GMServiceException;
+    String execute(List<String> command) throws IOException, GMException, GMServiceException;
 }
