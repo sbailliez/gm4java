@@ -305,6 +305,63 @@ When upgrading from `1.x` to `2.0.0-SNAPSHOT`:
 4. Note that JMX is **disabled by default** (`jmxEnabled(true)` to opt in), and `WhenExhaustedAction.GROW` is deprecated.
 5. `org.im4java:im4java` is now `<scope>provided</scope>`—add it explicitly only if you use `org.gm4java.im4java.*`, or migrate to `GMCommand`.
 
+## In-Process FFM Bindings (`gm4java-ffm`)
+
+`gm4java-ffm` provides Java 25 Foreign Function & Memory (FFM) bindings directly to `libGraphicsMagickWand` (opaque handle ABI — safe across Q8/Q16/Q32 builds) plus the minimal core lifecycle/resource API.
+
+### When to Choose `gm4java-ffm` vs `gm4java-client`
+
+- **Use `gm4java-client` (default)** for untrusted internet uploads: subprocess isolation ensures a malformed-image crash (`SIGSEGV`/`abort`) in a C image codec never takes down your JVM.
+- **Use `gm4java-ffm`** for high-throughput, zero-temp-file, zero-subprocess processing of trusted or pre-validated images.
+
+### JVM Flag & Library Discovery
+
+Because FFM calls native code, run Java 25 with:
+
+```bash
+--enable-native-access=org.gm4java.ffm
+# or when running on the classpath / unnamed module:
+--enable-native-access=ALL-UNNAMED
+```
+
+`NativeBindings` automatically searches standard macOS Homebrew/MacPorts and Linux multiarch directories, and detects builds compiled with `--enable-symbol-prefix` (`Gm*`-prefixed symbols). Override library paths explicitly via:
+
+- System properties: `-Dgm4java.ffm.libpath.core=/path/to/libGraphicsMagick.{so,dylib}` and `-Dgm4java.ffm.libpath.wand=/path/to/libGraphicsMagickWand.{so,dylib}`
+- Environment variables: `GM4JAVA_CORE_LIB` and `GM4JAVA_WAND_LIB`
+
+### Usage Example
+
+```java
+// Initialize once (uses MAGICK_OPT_NO_SIGNAL_HANDER to preserve HotSpot signal handlers
+// and defaults ThreadsResource=1 to prevent OpenMP oversubscription)
+byte[] thumb = GMFfm.run(session -> {
+    MagickWand root = session.readBytes(sourcePng)   // ImageSniffer pre-flight check enabled by default
+            .strip()
+            .autoOrient(OrientationType.TOP_LEFT);
+
+    // Single-decode multi-variant fan-out via cloneWand()
+    byte[] hero = root.cloneWand()
+            .resize(1600, 1600, FilterType.LANCZOS, 1.0)
+            .setCompressionQuality(85)
+            .writeBytes("JPEG");
+
+    return root.cloneWand()
+            .resize(300, 300, FilterType.LANCZOS, 1.0)
+            .writeBytes("PNG");
+});
+```
+
+Every `MagickWand`, `PixelWand`, and `DrawingWand` is deterministically bound to the session's `Arena.ofConfined()`, ensuring native memory is released when `GMFfm.run(...)` exits (and enforcing thread confinement). Call `session.allowUntrustedInput()` only if you explicitly need to bypass `ImageSniffer` format checks.
+
+### Regenerating Bindings (`gm4java-ffm-generator`)
+
+The generated layers (`org.gm4java.ffm.raw`, `org.gm4java.ffm.enums`, and `*Base` classes in `org.gm4java.ffm.wand`) are committed to the repository so normal builds do not require `clang` or `jextract`. To upgrade GraphicsMagick versions or promote additional Wand functions from `wand-api-manifest.json` into fluent wrapper methods:
+
+```bash
+./gm4java-ffm-generator/regenerate.sh           # local clang + GM headers
+./gm4java-ffm-generator/regenerate.sh --docker  # pinned Debian container build
+```
+
 ## Credits & License
 
 Originally created by Kenneth Xu as [sharneng/gm4java](https://github.com/sharneng/gm4java).

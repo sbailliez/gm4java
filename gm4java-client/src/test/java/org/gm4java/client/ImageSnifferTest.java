@@ -63,6 +63,13 @@ class ImageSnifferTest {
                 .isEqualTo(ImageFormat.HEIF);
         assertThat(ImageSniffer.sniff("\0\0\0\0ftypmp42".getBytes(StandardCharsets.US_ASCII)))
                 .isEqualTo(ImageFormat.UNKNOWN);
+        // Reject EPT / FIG polyglots carrying ftypheic at offset 4
+        assertThat(ImageSniffer.sniff(new byte[] {
+                (byte) 0xC5, (byte) 0xD0, (byte) 0xD3, (byte) 0xC6,
+                'f', 't', 'y', 'p', 'h', 'e', 'i', 'c'
+        })).isEqualTo(ImageFormat.UNKNOWN);
+        assertThat(ImageSniffer.sniff("#FIGftypheic".getBytes(StandardCharsets.US_ASCII)))
+                .isEqualTo(ImageFormat.UNKNOWN);
 
         // Slice offset/length works
         byte[] padded = new byte[] { 1, 2, 3, (byte) 0xFF, (byte) 0xD8, (byte) 0xFF };

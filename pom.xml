@@ -16,6 +16,8 @@
     <modules>
         <module>gm4java-client</module>
         <module>gm4java</module>
+        <module>gm4java-ffm-generator</module>
+        <module>gm4java-ffm</module>
     </modules>
 
     <licenses>
@@ -74,6 +76,16 @@
             <dependency>
                 <groupId>com.sharneng</groupId>
                 <artifactId>gm4java-client</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.sharneng</groupId>
+                <artifactId>gm4java-ffm-generator</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.sharneng</groupId>
+                <artifactId>gm4java-ffm</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

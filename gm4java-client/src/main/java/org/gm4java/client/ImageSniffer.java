@@ -159,7 +159,10 @@ public final class ImageSniffer {
         if (startsWith(data, offset, len, MIFF_SIG)) {
             return ImageFormat.MIFF;
         }
-        if (len >= ISOBMFF_MIN && matchesAt(data, offset + FTYP_OFFSET, len - FTYP_OFFSET, FTYP_SIG)) {
+        if (len >= ISOBMFF_MIN
+                && data[offset] == 0
+                && data[offset + 1] == 0
+                && matchesAt(data, offset + FTYP_OFFSET, len - FTYP_OFFSET, FTYP_SIG)) {
             String brand = new String(data, offset + BRAND_OFFSET, BRAND_LENGTH, StandardCharsets.US_ASCII)
                     .toLowerCase(Locale.ROOT);
             return switch (brand) {
