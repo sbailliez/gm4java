@@ -90,9 +90,9 @@ public class FanOutBenchmark {
                 .resize(BenchmarkFixtures.THUMB_WIDTH, BenchmarkFixtures.THUMB_HEIGHT, "!")
                 .write(ImageFormat.JPEG, outThumb)
                 .execute());
-        return Files.readAllBytes(outHero).length
-                + Files.readAllBytes(outMedium).length
-                + Files.readAllBytes(outThumb).length;
+        return BenchmarkFixtures.readFileBytes(outHero).length
+                + BenchmarkFixtures.readFileBytes(outMedium).length
+                + BenchmarkFixtures.readFileBytes(outThumb).length;
     }
 
     @Benchmark
@@ -100,9 +100,9 @@ public class FanOutBenchmark {
         BenchmarkFixtures.unwrap(client.transform(sourcePath, outHero, heroRecipe));
         BenchmarkFixtures.unwrap(client.transform(sourcePath, outMedium, mediumRecipe));
         BenchmarkFixtures.unwrap(client.transform(sourcePath, outThumb, thumbRecipe));
-        return Files.readAllBytes(outHero).length
-                + Files.readAllBytes(outMedium).length
-                + Files.readAllBytes(outThumb).length;
+        return BenchmarkFixtures.readFileBytes(outHero).length
+                + BenchmarkFixtures.readFileBytes(outMedium).length
+                + BenchmarkFixtures.readFileBytes(outThumb).length;
     }
 
     @Benchmark

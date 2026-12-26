@@ -23,6 +23,7 @@ import org.gm4java.ffm.wand.DrawingWand;
 import org.gm4java.ffm.wand.MagickWand;
 import org.gm4java.ffm.wand.PixelWand;
 
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.nio.file.Files;
@@ -137,8 +138,10 @@ public final class GMSession implements AutoCloseable {
                     "ImageSniffer");
         }
         byte[] bytes;
-        try {
-            bytes = Files.readAllBytes(absPath);
+        // Use FileInputStream rather than Files.readAllBytes: NIO FileChannel caches an unchunked
+        // image-sized direct ByteBuffer per thread for the thread's lifetime.
+        try (FileInputStream in = new FileInputStream(absPath.toFile())) {
+            bytes = in.readAllBytes();
         } catch (IOException e) {
             throw new GMFfmException(
                     ExceptionType.FILE_OPEN_ERROR,

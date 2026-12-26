@@ -80,7 +80,7 @@ public class ResizeBenchmark {
         try {
             Files.write(in, imageBytes);
             BenchmarkFixtures.unwrap(client.transform(in, out, recipe));
-            return Files.readAllBytes(out);
+            return BenchmarkFixtures.readFileBytes(out);
         } finally {
             Files.deleteIfExists(in);
             Files.deleteIfExists(out);

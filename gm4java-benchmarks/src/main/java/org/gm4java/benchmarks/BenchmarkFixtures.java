@@ -29,6 +29,7 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -162,6 +163,22 @@ public final class BenchmarkFixtures {
             case GMResult.Failed<T>(String msg, Throwable cause) ->
                     throw new IllegalStateException("Failed: " + msg, cause);
         };
+    }
+
+    /**
+     * Reads all bytes from a file via {@link FileInputStream} rather than {@code Files.readAllBytes}
+     * to avoid NIO {@code FileChannel}'s per-thread cached direct {@code ByteBuffer}.
+     *
+     * @param path
+     *            file to read
+     * @return file contents
+     * @throws IOException
+     *             if reading fails
+     */
+    public static byte[] readFileBytes(Path path) throws IOException {
+        try (FileInputStream in = new FileInputStream(path.toFile())) {
+            return in.readAllBytes();
+        }
     }
 
     /**
