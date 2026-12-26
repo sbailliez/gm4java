@@ -32,7 +32,8 @@ import java.util.Objects;
  * @param frames
  *            number of frames/scenes in the image
  * @param imageClass
- *            GraphicsMagick image class description (for example {@code "DirectClassRGB"} or {@code "Grayscale"})
+ *            optional GraphicsMagick image class/type description (empty string {@code ""} for header-only
+ *            {@code -ping} identifies where pixel data is not decoded, matching {@code gm4java-ffm})
  * @param orientation
  *            EXIF orientation (or {@link ImageOrientation#UNDEFINED} if absent)
  */
@@ -45,10 +46,10 @@ public record ImageMetadata(
         String imageClass,
         ImageOrientation orientation) {
 
-    static final String IDENTIFY_FORMAT = "%w\n%h\n%m\n%n\n%r\nORIENT=%[EXIF:Orientation]\n";
+    static final String IDENTIFY_FORMAT = "%w\n%h\n%m\n%n\nORIENT=%[EXIF:Orientation]\n";
 
     private static final String ORIENT_PREFIX = "ORIENT=";
-    private static final int EXPECTED_LINES = 5;
+    private static final int EXPECTED_LINES = 4;
     private static final int IDX_WIDTH = 0;
     private static final int IDX_HEIGHT = 1;
     private static final int IDX_FORMAT = 2;
@@ -130,16 +131,25 @@ public record ImageMetadata(
                 .toList();
         if (lines.size() < EXPECTED_LINES) {
             throw new IllegalArgumentException(
-                    "Unexpected GraphicsMagick identify output (expected 5 lines): " + output);
+                    "Unexpected GraphicsMagick identify output (expected at least 4 lines): " + output);
         }
         int width = Integer.parseInt(lines.get(IDX_WIDTH));
         int height = Integer.parseInt(lines.get(IDX_HEIGHT));
         String rawFormat = lines.get(IDX_FORMAT);
         int frames = Integer.parseInt(lines.get(IDX_FRAMES));
-        String imageClass = lines.get(IDX_CLASS);
+        String imageClass = "";
         ImageOrientation orientation = ImageOrientation.UNDEFINED;
-        if (lines.size() > IDX_ORIENT && lines.get(IDX_ORIENT).startsWith(ORIENT_PREFIX)) {
-            orientation = ImageOrientation.fromExifValue(lines.get(IDX_ORIENT).substring(ORIENT_PREFIX.length()));
+        if (lines.size() > IDX_CLASS) {
+            String fifth = lines.get(IDX_CLASS);
+            if (fifth.startsWith(ORIENT_PREFIX)) {
+                orientation = ImageOrientation.fromExifValue(fifth.substring(ORIENT_PREFIX.length()));
+            } else {
+                imageClass = fifth;
+                if (lines.size() > IDX_ORIENT && lines.get(IDX_ORIENT).startsWith(ORIENT_PREFIX)) {
+                    orientation = ImageOrientation.fromExifValue(
+                            lines.get(IDX_ORIENT).substring(ORIENT_PREFIX.length()));
+                }
+            }
         }
         return new ImageMetadata(
                 width, height, ImageFormat.fromGmName(rawFormat), rawFormat, frames, imageClass, orientation);

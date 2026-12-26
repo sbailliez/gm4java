@@ -231,6 +231,25 @@ class GMRecipeAndPipelineTest {
         ImageMetadata anim = new ImageMetadata(10, 10, ImageFormat.GIF, "GIF", 3, "PseudoClass");
         assertThat(anim.isAnimated()).isTrue();
 
+        ImageMetadata pingRotated = ImageMetadata.parse("4000\n3000\nJPEG\n1\nORIENT=6\n");
+        assertThat(pingRotated.width()).isEqualTo(4000);
+        assertThat(pingRotated.height()).isEqualTo(3000);
+        assertThat(pingRotated.format()).isEqualTo(ImageFormat.JPEG);
+        assertThat(pingRotated.frames()).isEqualTo(1);
+        assertThat(pingRotated.imageClass()).isEmpty();
+        assertThat(pingRotated.orientation()).isEqualTo(ImageOrientation.RIGHT_TOP);
+        assertThat(pingRotated.orientedWidth()).isEqualTo(3000);
+        assertThat(pingRotated.orientedHeight()).isEqualTo(4000);
+
+        ImageMetadata pingNormal = ImageMetadata.parse("4000\n3000\nPNG\n1\nORIENT=\n");
+        assertThat(pingNormal.imageClass()).isEmpty();
+        assertThat(pingNormal.orientation()).isEqualTo(ImageOrientation.UNDEFINED);
+
+        ImageMetadata pingMultiFrame = ImageMetadata.parse("200\n200\nGIF\n3\nORIENT=\n200\n200\nGIF\n3\nORIENT=\n");
+        assertThat(pingMultiFrame.frames()).isEqualTo(3);
+        assertThat(pingMultiFrame.isAnimated()).isTrue();
+        assertThat(pingMultiFrame.imageClass()).isEmpty();
+
         assertThatThrownBy(() -> ImageMetadata.parse("300\n500\nPNG"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ImageMetadata(-1, 10, ImageFormat.PNG, "PNG", 1, "x"))
