@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 class GMCommandTest {
@@ -122,5 +123,150 @@ class GMCommandTest {
 
         assertThat(result).isEqualTo("300 500 PNG");
         verify(executor).execute(expected);
+    }
+
+    @Test
+    void execute_usesConfiguredAndExplicitTimeout() throws Exception {
+        GMExecutor executor = mock(GMExecutor.class);
+        List<String> expected = List.of("identify", "-ping", "a.png");
+        Duration twoSeconds = Duration.ofSeconds(2);
+        Duration tenSeconds = Duration.ofSeconds(10);
+        when(executor.execute(expected, twoSeconds)).thenReturn("ok-2");
+        when(executor.execute(expected, tenSeconds)).thenReturn("ok-10");
+
+        GMCommand command = GMCommand.identify().ping().input(Path.of("a.png")).timeout(twoSeconds);
+        assertThat(command.execute(executor)).isEqualTo("ok-2");
+        assertThat(command.execute(executor, tenSeconds)).isEqualTo("ok-10");
+        verify(executor).execute(expected, twoSeconds);
+        verify(executor).execute(expected, tenSeconds);
+    }
+
+    @Test
+    void extendedHelpers_buildExpectedArgumentsAndValidateInputs() {
+        Path inPath = Path.of("in.png");
+        File inFile = new File("in.jpg");
+        Path outPath = Path.of("out.png");
+        File outFile = new File("out.jpg");
+
+        List<String> command = GMCommand.convert()
+                .input("png", inPath)
+                .input("jpeg", inFile)
+                .autoOrient()
+                .strip()
+                .resize(300, 200, "^")
+                .resizeWidth(400)
+                .resizeHeight(500)
+                .thumbnail(120, 120)
+                .crop(100, 80, 10, -5)
+                .background("white")
+                .gravity("center")
+                .extent(150, 150)
+                .extent(200, 200, -10, 5)
+                .trim()
+                .borderColor("transparent")
+                .border(0, 10)
+                .fuzz(5.5, true)
+                .fuzz(2.0, false)
+                .transparent("#FFFFFF")
+                .noDither()
+                .colors(256)
+                .colorspace("RGB")
+                .interlace("Plane")
+                .compose("CopyOpacity")
+                .geometry("100x100+10+20!")
+                .coalesce()
+                .deconstruct()
+                .define("jpeg:preserve-settings", "")
+                .output("png", outPath)
+                .output("jpeg", outFile)
+                .outputInfo()
+                .toCommandList();
+
+        assertThat(command).containsExactly(
+                "convert",
+                "png:in.png",
+                "jpeg:in.jpg",
+                "-auto-orient",
+                "-strip",
+                "-resize", "300x200^",
+                "-resize", "400x",
+                "-resize", "x500",
+                "-thumbnail", "120x120",
+                "-crop", "100x80+10-5",
+                "-background", "white",
+                "-gravity", "center",
+                "-extent", "150x150",
+                "-extent", "200x200-10+5",
+                "-trim",
+                "-bordercolor", "transparent",
+                "-border", "0x10",
+                "-fuzz", "5.5%",
+                "-fuzz", "2.0",
+                "-transparent", "#FFFFFF",
+                "+dither",
+                "-colors", "256",
+                "-colorspace", "RGB",
+                "-interlace", "Plane",
+                "-compose", "CopyOpacity",
+                "-geometry", "100x100+10+20!",
+                "-coalesce",
+                "-deconstruct",
+                "-define", "jpeg:preserve-settings=",
+                "png:out.png",
+                "jpeg:out.jpg",
+                "info:-");
+
+        assertThatThrownBy(() -> GMCommand.convert().input("bad:fmt", inPath))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().output("bad fmt", outPath))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().output("   ", outPath))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().resizeWidth(0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().resizeHeight(-1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().thumbnail(0, 10))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().crop(10, 0, 0, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().extent(0, 10))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().border(-1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().border(0, -1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().fuzz(-1.0, false))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().fuzz(101.0, true))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().fuzz(Double.NaN, false))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().colors(0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().define("bad key", "v"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().background("  "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().gravity("  "))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void executorDefaultTimeoutOverload_delegatesToExecute() throws Exception {
+        List<String> cmd = List.of("ping");
+        GMExecutor executor = new GMExecutor() {
+            @Override
+            public String execute(String command, String... arguments) {
+                return "";
+            }
+
+            @Override
+            public String execute(List<String> command) {
+                return "default-ok";
+            }
+        };
+        assertThat(executor.execute(cmd, Duration.ofSeconds(1))).isEqualTo("default-ok");
+        assertThatThrownBy(() -> executor.execute(cmd, null)).isInstanceOf(NullPointerException.class);
     }
 }

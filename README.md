@@ -10,13 +10,13 @@ This repository is a modernized fork of [sharneng/gm4java](https://github.com/sh
 
 - **Java 25 & Modern Dependencies**: Targets Java 25 LTS (`maven.compiler.release=25`), replaces EOL Commons Pool 1.6 with Apache Commons Pool 2 (`2.13.1`), updates SLF4J (`2.0.20`), adds `Automatic-Module-Name: org.gm4java`, and migrates tests to JUnit Jupiter 6, Mockito 5 (removing PowerMock), and AssertJ.
 - **Backward-Compatible API**: Preserves the original Maven coordinates (`com.sharneng:gm4java`, version `2.0.0-SNAPSHOT`) and existing `org.gm4java.engine.*`, `org.gm4java.engine.support.*`, and optional (`provided`) `org.gm4java.im4java.*` APIs, while adding `AutoCloseable` support, `Duration`-based pool settings, and `GMConnectionPoolConfig.builder()`.
-- **Zero-Dependency `GMCommand` Builder**: Fluent builder (`convert`, `identify`, `composite`, `mogrify`, `of`) with image-reading performance helpers (`sizeHint` for JPEG shrink-on-load, `inputFirstFrame` / `inputFrame` for multi-frame formats, `ping`, `stripProfiles`, `limitThreads`) so `im4java` is no longer required.
+- **Zero-Dependency `GMCommand` Builder**: Fluent builder (`convert`, `identify`, `composite`, `mogrify`, `of`) with image-reading performance helpers (`sizeHint` for JPEG shrink-on-load, `inputFirstFrame` / `inputFrame` for multi-frame formats, `ping`, `stripProfiles`, `limitThreads`), format-prefixed I/O (`input(format, ...)`, `output(format, ...)`, `outputInfo()`), crop/trim/composite/GIF helpers, and per-command `timeout(Duration)` so `im4java` is no longer required.
 - **Protocol Hardening & Performance**: Per-process random `-pass`/`-fail` batch sentinels (preventing command output containing `OK`/`NG` from desynchronizing pooled connections), pre-flight validation of GraphicsMagick's 4096-byte UTF-8 batch buffer limit and command safety (unbalanced quotes, control characters, blank/comment lines, `set` built-ins), updated IO error detection for modern GraphicsMagick (`1.3.49+`), buffered process stdin writes, and chunked stdout reading with bounded buffering (`maxOutputChars`).
 - **Reliability, Resource Limits & Operability**:
-  - Enforced per-command timeouts (`commandTimeout`) with deadlock-free process tree termination on virtual threads.
-  - Process recycling by usage count (`evictAfterNumberOfUse`) and wall-clock age (`maxConnectionLifetime`), plus `Cleaner`-based leak reclamation for unclosed `GMConnection` wrappers.
+  - Enforced per-command timeouts (`commandTimeout` and per-command `timeout(Duration)` overrides) with typed `GMTimeoutException` / `GMOutputLimitExceededException` failures and deadlock-free process tree termination on virtual threads.
+  - Process recycling by usage count (`evictAfterNumberOfUse`) and wall-clock age (`maxConnectionLifetime`), graceful `gm batch` `exit` teardown on healthy idle/recycled processes, plus `Cleaner`-based leak reclamation for unclosed `GMConnection` wrappers.
   - GraphicsMagick environment and resource limit forwarding (`OMP_NUM_THREADS`, `MAGICK_TMPDIR`, `MAGICK_MEMORY_LIMIT`, `MAGICK_MAP_LIMIT`, `MAGICK_DISK_LIMIT`, `MAGICK_PIXELS_LIMIT`, `MAGICK_WIDTH_LIMIT`, `MAGICK_HEIGHT_LIMIT`).
-  - Operational helpers: `GMService.findExecutable(...)`, `preparePool()`, lightweight `ping`-based `isHealthy()`, `getGraphicsMagickVersion()`, and `getPoolStats()` (`PoolStats`).
+  - Operational helpers: `GMService.findExecutable(...)`, `GMExecutionListener` telemetry callbacks, `preparePool()`, lightweight `ping`-based `isHealthy()`, `getGraphicsMagickVersion()`, and `getPoolStats()` (`PoolStats`).
 - **Quality Gates & CI**: Compile-time null safety via JSpecify `@NullMarked` verified with Error Prone and NullAway, Checkstyle, JaCoCo coverage gates (`>= 90%` line, `>= 80%` branch), real GraphicsMagick integration tests (`GMIntegrationTest`), GitHub Actions CI, and Dependabot.
 
 ## Requirements
@@ -114,14 +114,16 @@ mvn verify -Psoak
   - `arg(String)` / `args(String...)` — append raw arguments (null-checked)
   - `flag(String)` — append a single non-blank flag (for example `"-ping"`)
   - `option(String, String)` — append an option name (non-blank) and value (may be empty, must be non-null)
-  - `input(Path)` / `input(File)` — append an input image path
-  - `output(Path)` / `output(File)` — append an output image path
+  - `input(Path)` / `input(File)` and `input(String format, Path|File)` — append an input image path (with optional explicit format prefix such as `png:/path/file` for untrusted paths)
+  - `output(Path)` / `output(File)`, `output(String format, Path|File)`, and `outputInfo()` (`info:-`) — append an output image path (optionally format-prefixed) or write formatted metadata to stdout
   - `format(String)` — append `-format <format>`
-  - `resize(int width, int height)` — append `-resize <width>x<height>` (both must be positive)
-  - `resize(String geometry)` — append `-resize <geometry>` (for example `"300x300>"`, non-blank)
+  - `resize(int width, int height)`, `resize(int width, int height, String modifier)` (for example `">"` or `"^"`), `resizeWidth(int)`, `resizeHeight(int)`, `resize(String geometry)`, and `thumbnail(int, int)`
+  - `autoOrient()`, `strip()`, `crop(int w, int h, int x, int y)`, `background(String)`, `gravity(String)`, `extent(int w, int h[, int x, int y])`, `trim()`, `borderColor(String)`, `border(int w, int h)`
+  - `fuzz(double value, boolean percent)`, `transparent(String)`, `noDither()` (`+dither`), `colors(int)`, `colorspace(String)`, `interlace(String)`, `compose(String)`, `geometry(String)`, `coalesce()`, `deconstruct()`, `define(String key, String value)`
   - `quality(double)` — append `-quality <value>` (must be finite and in `[0.0, 100.0]`)
   - `stripProfiles()` — append `+profile *`
   - `limitThreads(int)` — append `-limit threads <threads>` (must be positive)
+  - `timeout(Duration)` — set a per-command timeout override used by `execute(GMExecutor)` (zero or negative disables timeout for that command)
 - **Image-reading performance helpers**:
   - `sizeHint(int width, int height)` — append `-size <width>x<height>` (both must be positive). Place **before** `input(...)` / `inputFirstFrame(...)` to enable JPEG shrink-on-load during decoding.
   - `inputFirstFrame(Path)` / `inputFirstFrame(File)` — append `<path>[0]` so multi-frame formats (GIF, animated WebP, TIFF, PDF) decode only the first frame.
@@ -129,7 +131,7 @@ mvn verify -Psoak
   - `ping()` — append `-ping` for header-only `identify` calls that avoid decoding full pixel buffers.
 - **Inspection & execution**:
   - `toCommandList()` — returns an immutable `List<String>` copy of the command and its arguments.
-  - `execute(GMExecutor)` — executes the command against any `GMService` or `GMConnection` and returns GraphicsMagick's output.
+  - `execute(GMExecutor)` / `execute(GMExecutor, Duration)` — executes the command against any `GMService` or `GMConnection` (with optional explicit timeout override) and returns GraphicsMagick's output.
 
 ### Pool & Service Configuration
 
@@ -156,6 +158,7 @@ mvn verify -Psoak
 | `commandTimeout(Duration)` | Safety | Maximum duration a single command may run before its process is destroyed (zero/negative disables). |
 | `maxOutputChars(int)` | Safety | Maximum stdout characters buffered per command (`0` = unlimited; must be `>= 0`). |
 | `jmxEnabled(boolean)` | Monitoring | Enables or disables Commons Pool 2 JMX registration (default: `false`, unlike Commons Pool 2's own default). |
+| `executionListener(GMExecutionListener)` | Monitoring | Zero-dependency callback receiving `(command, borrowWait, executionDuration, outcome)` after each command (default: `GMExecutionListener.NOOP`). Exceptions thrown by listeners are swallowed. |
 
 `SimpleGMService` also supports `setGMPath(String)` / `setGMPath(Path)`, `getGraphicsMagickVersion()`, `setCommandTimeout(Duration)`, `setMaxOutputChars(int)`, `setEnvironment(Map<String, String>)`, and `putEnvironment(String, String)` for one-shot process execution.
 
@@ -178,9 +181,9 @@ Extra environment variables configured on `GMConnectionPoolConfig` (or `SimpleGM
 
 ### Timeouts, Bounded Output & Process Lifecycle
 
-- **Command timeouts (`commandTimeout`)**: Scheduled on a shared daemon `ScheduledThreadPoolExecutor` (`gm4java-command-timeout`). When a command exceeds its deadline, process-tree destruction is offloaded to a virtual thread (`gm4java-destroy`) so it never deadlocks against a blocked reader or stalls the scheduler, and the caller receives a `GMServiceException`.
-- **Bounded stdout buffering (`maxOutputChars`)**: When enabled, stdout is read via an 8 KiB chunked reader with incremental sentinel matching so oversized output cannot cause unbounded heap growth. Exceeding `maxOutputChars` trims buffers, destroys the process, and throws `GMServiceException`.
-- **Connection recycling & leak reclamation**: Processes are recycled when they exceed `evictAfterNumberOfUse` or `maxConnectionLifetime`. Connections borrowed via `PooledGMService.getConnection()` should always be closed with try-with-resources; if a wrapper is leaked and garbage-collected, a `Cleaner` reclaims the underlying pooled connection on a virtual thread (`gm4java-leak-reclaim`) so pool slots and OS processes are not pinned indefinitely.
+- **Command timeouts (`commandTimeout` & per-command overrides)**: Scheduled on a shared daemon `ScheduledThreadPoolExecutor` (`gm4java-command-timeout`). Individual calls can override the default timeout via `GMCommand.timeout(Duration)` or `GMExecutor.execute(List<String>, Duration)`. When a command exceeds its deadline, process-tree destruction is offloaded to a virtual thread (`gm4java-destroy`) so it never deadlocks against a blocked reader or stalls the scheduler, and the caller receives a `GMTimeoutException` (subclass of `GMServiceException` exposing `getTimeout()`).
+- **Bounded stdout buffering (`maxOutputChars`)**: When enabled, stdout is read via an 8 KiB chunked reader with incremental sentinel matching so oversized output cannot cause unbounded heap growth. Exceeding `maxOutputChars` trims buffers, destroys the process, and throws `GMOutputLimitExceededException` (subclass of `GMServiceException` exposing `getMaxOutputChars()`).
+- **Graceful teardown, recycling & leak reclamation**: Healthy idle/recycled processes are asked to `exit` cleanly before falling back to `SIGTERM`/`SIGKILL` so GraphicsMagick can remove its own temp files. Processes are recycled when they exceed `evictAfterNumberOfUse` or `maxConnectionLifetime`. Connections borrowed via `PooledGMService.getConnection()` should always be closed with try-with-resources; if a wrapper is leaked and garbage-collected, a `Cleaner` reclaims the underlying pooled connection on a virtual thread (`gm4java-leak-reclaim`) so pool slots and OS processes are not pinned indefinitely.
 - **Version detection**: `GMProcessFactoryImpl` detects the installed GraphicsMagick version once per factory with a 10-second timeout and automatically omits the legacy `-safe-mode on` flag on GraphicsMagick `1.3.22` and later.
 
 ### Batch Protocol Hardening
@@ -196,7 +199,9 @@ Extra environment variables configured on `GMConnectionPoolConfig` (or `SimpleGM
 - **Exception semantics**:
   - `IOException` — GraphicsMagick IO errors, matching both legacy (`].`) and modern GraphicsMagick (`1.3.49+`) error formats such as `Unable to open file (`, `Unable to access `, `Unable to read `, and `Unable to write `.
   - `GMException` — non-IO errors reported by GraphicsMagick via the fail sentinel.
-  - `GMServiceException` — communication failures, unexpected EOF, command timeouts, exceeded `maxOutputChars`, or closed connections.
+  - `GMServiceException` — communication failures, unexpected EOF, or closed connections.
+    - `GMTimeoutException` — thrown when a command exceeds its effective timeout (`getTimeout()`).
+    - `GMOutputLimitExceededException` — thrown when output exceeds `maxOutputChars` (`getMaxOutputChars()`).
 
 ### Executable Discovery (`GMService.findExecutable`)
 

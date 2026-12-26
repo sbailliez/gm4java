@@ -314,10 +314,10 @@ class GMSoakAndLeakTest {
                     if ((idx & 1) == 0) {
                         assertThatThrownBy(() -> service.execute(
                                 "convert", "-size", "1200x1200", "plasma:fractal", "-blur", "0x15", "null:"))
-                                .isInstanceOf(GMServiceException.class);
+                                .isInstanceOf(org.gm4java.engine.GMTimeoutException.class);
                     } else {
                         assertThatThrownBy(() -> service.execute("identify", "-verbose", input.toString()))
-                                .isInstanceOf(GMServiceException.class)
+                                .isInstanceOf(org.gm4java.engine.GMOutputLimitExceededException.class)
                                 .hasMessageContaining("exceeded maximum allowed size");
                     }
                 }));

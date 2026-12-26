@@ -380,6 +380,16 @@ class GMConnectionPoolTest {
         assertThatThrownBy(() -> pathConfig.setGMPath((java.nio.file.Path) null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("gmPath");
+
+        org.gm4java.engine.GMExecutionListener listener = event -> {
+        };
+        GMConnectionPoolConfig listenerConfig = GMConnectionPoolConfig.builder()
+                .executionListener(listener)
+                .build();
+        assertThat(listenerConfig.getExecutionListener()).isSameAs(listener);
+        assertThatThrownBy(() -> listenerConfig.setExecutionListener(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("executionListener");
     }
 
     @Test

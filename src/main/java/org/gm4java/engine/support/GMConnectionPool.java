@@ -20,6 +20,7 @@ import org.apache.commons.pool2.PooledObject;
 import org.apache.commons.pool2.impl.DefaultPooledObject;
 import org.apache.commons.pool2.impl.GenericObjectPool;
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
+import org.gm4java.engine.GMExecutionListener;
 import org.gm4java.engine.GMServiceException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -47,6 +48,7 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
     private final Duration commandTimeout;
     private final Duration maxConnectionLifetime;
     private final int maxOutputChars;
+    private final GMExecutionListener executionListener;
     private volatile int evictAfterNumberOfUse;
 
     /**
@@ -65,6 +67,7 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
         this.commandTimeout = config.getCommandTimeout();
         this.maxConnectionLifetime = config.getMaxConnectionLifetime();
         this.maxOutputChars = config.getMaxOutputChars();
+        this.executionListener = config.getExecutionListener();
         this.environment = config.getEnvironment();
         this.builder = GMProcessFactoryImpl.BUILDER;
         this.gmFactory = builder.buildFactory(config.getGMPath(), environment);
@@ -220,6 +223,10 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
         return maxOutputChars;
     }
 
+    GMExecutionListener getExecutionListener() {
+        return executionListener;
+    }
+
     void setProcessFactoryBuilder(GMProcessFactory.Builder builder) {
         Objects.requireNonNull(builder, "builder");
         synchronized (factoryLock) {
@@ -252,7 +259,7 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
 
         @Override
         public void destroyObject(PooledObject<PooledGMConnection> pooledObject) {
-            pooledObject.getObject().close();
+            pooledObject.getObject().closeForPool();
         }
 
         @Override

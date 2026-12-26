@@ -48,14 +48,14 @@ class PooledGMConnection extends BasicGMConnection {
     }
 
     @Override
-    protected String executeFormatted(String formattedLine)
+    protected String executeFormatted(String formattedLine, Duration effectiveTimeout)
             throws IOException, GMException, GMServiceException {
         if (exception != null) {
             throw new GMServiceException(exception.getMessage(), exception);
         }
         count++;
         try {
-            return super.executeFormatted(formattedLine);
+            return super.executeFormatted(formattedLine, effectiveTimeout);
         } catch (IOException | GMException e) {
             throw e;
         } catch (GMServiceException | RuntimeException | Error e) {
@@ -72,11 +72,19 @@ class PooledGMConnection extends BasicGMConnection {
      */
     boolean ping() {
         try {
-            super.executeFormatted(pingCommandLine());
+            super.executeFormatted(pingCommandLine(), pool.getCommandTimeout());
             return true;
         } catch (Exception e) {
             exception = e;
             return false;
+        }
+    }
+
+    void closeForPool() {
+        if (exception == null && isAlive()) {
+            closeGracefully();
+        } else {
+            close();
         }
     }
 

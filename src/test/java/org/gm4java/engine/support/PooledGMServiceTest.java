@@ -57,6 +57,7 @@ class PooledGMServiceTest {
     @BeforeEach
     void setup() throws Exception {
         lenient().when(pool.borrowObject()).thenReturn(connection);
+        lenient().when(pool.getExecutionListener()).thenReturn(org.gm4java.engine.GMExecutionListener.NOOP);
         sut = new PooledGMService(pool);
     }
 
@@ -262,5 +263,60 @@ class PooledGMServiceTest {
         assertThat(sut.getNumActive()).isEqualTo(2);
         assertThat(sut.getNumIdle()).isEqualTo(3);
         assertThat(sut.getNumWaiters()).isEqualTo(1);
+    }
+
+    @Test
+    void executionListener_recordsOutcomesAndSwallowsListenerFailures() throws Exception {
+        java.util.List<org.gm4java.engine.GMExecutionListener.ExecutionEvent> events =
+                new java.util.ArrayList<>();
+        when(pool.getExecutionListener()).thenReturn(events::add);
+        java.time.Duration timeout = java.time.Duration.ofSeconds(2);
+        List<String> cmd = List.of("identify", "-ping");
+
+        when(connection.execute("identify -ping")).thenReturn("ok");
+        assertThat(sut.execute("identify -ping")).isEqualTo("ok");
+
+        when(connection.execute(cmd, timeout)).thenThrow(new org.gm4java.engine.GMTimeoutException(timeout));
+        assertThatThrownBy(() -> sut.execute(cmd, timeout))
+                .isInstanceOf(org.gm4java.engine.GMTimeoutException.class);
+
+        when(connection.execute(cmd)).thenThrow(new org.gm4java.engine.GMOutputLimitExceededException(10));
+        assertThatThrownBy(() -> sut.execute(cmd))
+                .isInstanceOf(org.gm4java.engine.GMOutputLimitExceededException.class);
+
+        when(connection.execute("convert")).thenThrow(new java.io.IOException("no file"));
+        assertThatThrownBy(() -> sut.execute("convert")).isInstanceOf(java.io.IOException.class);
+
+        when(connection.execute("bad")).thenThrow(new GMException("bad"));
+        assertThatThrownBy(() -> sut.execute("bad")).isInstanceOf(GMException.class);
+
+        // ConnectionWrapper also reports to the listener
+        when(connection.execute("version")).thenReturn("1.3.49");
+        try (GMConnection wrapper = sut.getConnection()) {
+            assertThat(wrapper.execute("version")).isEqualTo("1.3.49");
+            assertThat(wrapper.execute(cmd, java.time.Duration.ofSeconds(5))).isNull();
+        }
+
+        // Borrow failure emits SERVICE_ERROR
+        when(pool.borrowObject()).thenThrow(new GMServiceException("exhausted"));
+        assertThatThrownBy(() -> sut.execute("ping")).isInstanceOf(GMServiceException.class);
+
+        assertThat(events).extracting(org.gm4java.engine.GMExecutionListener.ExecutionEvent::outcome)
+                .containsExactly(
+                        org.gm4java.engine.GMExecutionListener.Outcome.SUCCESS,
+                        org.gm4java.engine.GMExecutionListener.Outcome.TIMEOUT,
+                        org.gm4java.engine.GMExecutionListener.Outcome.OUTPUT_LIMIT_EXCEEDED,
+                        org.gm4java.engine.GMExecutionListener.Outcome.IO_ERROR,
+                        org.gm4java.engine.GMExecutionListener.Outcome.GM_ERROR,
+                        org.gm4java.engine.GMExecutionListener.Outcome.SUCCESS,
+                        org.gm4java.engine.GMExecutionListener.Outcome.SUCCESS,
+                        org.gm4java.engine.GMExecutionListener.Outcome.SERVICE_ERROR);
+
+        // Listener RuntimeException must not break execution or pool release
+        org.mockito.Mockito.doReturn(connection).when(pool).borrowObject();
+        when(pool.getExecutionListener()).thenReturn(event -> {
+            throw new IllegalStateException("listener boom");
+        });
+        assertThat(sut.execute("version")).isEqualTo("1.3.49");
     }
 }

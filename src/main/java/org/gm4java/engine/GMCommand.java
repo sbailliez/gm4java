@@ -15,9 +15,12 @@
  */
 package org.gm4java.engine;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -42,8 +45,10 @@ import java.util.Objects;
 public final class GMCommand {
     private static final double MIN_QUALITY = 0.0;
     private static final double MAX_QUALITY = 100.0;
+    private static final double MAX_PERCENT = 100.0;
 
     private final List<String> args = new ArrayList<>();
+    private @Nullable Duration timeout;
 
     private GMCommand(String subcommand) {
         args.add(requireNonBlank(subcommand, "subcommand"));
@@ -247,6 +252,34 @@ public final class GMCommand {
     }
 
     /**
+     * Appends an input image path with an explicit GraphicsMagick format prefix (for example {@code png:/path/file}).
+     * <p>
+     * Prefer this overload for untrusted paths so GraphicsMagick cannot interpret protocol prefixes or leading flags.
+     *
+     * @param format
+     *            the image format prefix (must not be blank, contain {@code ':'}, or contain whitespace)
+     * @param path
+     *            input image path
+     * @return this builder
+     */
+    public GMCommand input(String format, Path path) {
+        return arg(prefixedPath(format, Objects.requireNonNull(path, "path").toString()));
+    }
+
+    /**
+     * Appends an input image file with an explicit GraphicsMagick format prefix (for example {@code png:/path/file}).
+     *
+     * @param format
+     *            the image format prefix (must not be blank, contain {@code ':'}, or contain whitespace)
+     * @param file
+     *            input image file
+     * @return this builder
+     */
+    public GMCommand input(String format, File file) {
+        return arg(prefixedPath(format, Objects.requireNonNull(file, "file").getPath()));
+    }
+
+    /**
      * Appends an output image path.
      *
      * @param path
@@ -266,6 +299,42 @@ public final class GMCommand {
      */
     public GMCommand output(File file) {
         return arg(Objects.requireNonNull(file, "file").getPath());
+    }
+
+    /**
+     * Appends an output image path with an explicit GraphicsMagick format prefix (for example {@code png:/path/file}).
+     *
+     * @param format
+     *            the output format prefix (must not be blank, contain {@code ':'}, or contain whitespace)
+     * @param path
+     *            output image path
+     * @return this builder
+     */
+    public GMCommand output(String format, Path path) {
+        return arg(prefixedPath(format, Objects.requireNonNull(path, "path").toString()));
+    }
+
+    /**
+     * Appends an output image file with an explicit GraphicsMagick format prefix (for example {@code png:/path/file}).
+     *
+     * @param format
+     *            the output format prefix (must not be blank, contain {@code ':'}, or contain whitespace)
+     * @param file
+     *            output image file
+     * @return this builder
+     */
+    public GMCommand output(String format, File file) {
+        return arg(prefixedPath(format, Objects.requireNonNull(file, "file").getPath()));
+    }
+
+    /**
+     * Appends {@code info:-} so {@code convert} writes formatted metadata (for example from {@link #format(String)})
+     * to stdout instead of writing an image file.
+     *
+     * @return this builder
+     */
+    public GMCommand outputInfo() {
+        return arg("info:-");
     }
 
     /**
@@ -298,10 +367,52 @@ public final class GMCommand {
      * @return this builder
      */
     public GMCommand resize(int width, int height) {
-        if (width <= 0 || height <= 0) {
-            throw new IllegalArgumentException("width and height must be positive");
+        return resize(width, height, "");
+    }
+
+    /**
+     * Appends {@code -resize <width>x<height><modifier>} (for example modifier {@code ">"} or {@code "^"}).
+     *
+     * @param width
+     *            target width in pixels (must be positive)
+     * @param height
+     *            target height in pixels (must be positive)
+     * @param modifier
+     *            GraphicsMagick geometry modifier (may be empty, must not be null)
+     * @return this builder
+     */
+    public GMCommand resize(int width, int height, String modifier) {
+        requirePositiveDimensions(width, height);
+        Objects.requireNonNull(modifier, "modifier");
+        return option("-resize", width + "x" + height + modifier);
+    }
+
+    /**
+     * Appends {@code -resize <width>x}, preserving aspect ratio.
+     *
+     * @param width
+     *            target width in pixels (must be positive)
+     * @return this builder
+     */
+    public GMCommand resizeWidth(int width) {
+        if (width <= 0) {
+            throw new IllegalArgumentException("width must be positive");
         }
-        return option("-resize", width + "x" + height);
+        return option("-resize", width + "x");
+    }
+
+    /**
+     * Appends {@code -resize x<height>}, preserving aspect ratio.
+     *
+     * @param height
+     *            target height in pixels (must be positive)
+     * @return this builder
+     */
+    public GMCommand resizeHeight(int height) {
+        if (height <= 0) {
+            throw new IllegalArgumentException("height must be positive");
+        }
+        return option("-resize", "x" + height);
     }
 
     /**
@@ -313,6 +424,278 @@ public final class GMCommand {
      */
     public GMCommand resize(String geometry) {
         return option("-resize", requireNonBlank(geometry, "geometry"));
+    }
+
+    /**
+     * Appends {@code -thumbnail <width>x<height>}.
+     *
+     * @param width
+     *            target width in pixels (must be positive)
+     * @param height
+     *            target height in pixels (must be positive)
+     * @return this builder
+     */
+    public GMCommand thumbnail(int width, int height) {
+        requirePositiveDimensions(width, height);
+        return option("-thumbnail", width + "x" + height);
+    }
+
+    /**
+     * Appends {@code -auto-orient}.
+     *
+     * @return this builder
+     */
+    public GMCommand autoOrient() {
+        return flag("-auto-orient");
+    }
+
+    /**
+     * Appends {@code -strip}.
+     *
+     * @return this builder
+     */
+    public GMCommand strip() {
+        return flag("-strip");
+    }
+
+    /**
+     * Appends {@code -crop <width>x<height><+x|-x><+y|-y>}.
+     *
+     * @param width
+     *            crop width in pixels (must be positive)
+     * @param height
+     *            crop height in pixels (must be positive)
+     * @param x
+     *            horizontal offset in pixels
+     * @param y
+     *            vertical offset in pixels
+     * @return this builder
+     */
+    public GMCommand crop(int width, int height, int x, int y) {
+        requirePositiveDimensions(width, height);
+        return option("-crop", width + "x" + height + signedOffset(x) + signedOffset(y));
+    }
+
+    /**
+     * Appends {@code -background <color>}.
+     *
+     * @param color
+     *            background color specification (for example {@code "white"} or {@code "transparent"})
+     * @return this builder
+     */
+    public GMCommand background(String color) {
+        return option("-background", requireNonBlank(color, "color"));
+    }
+
+    /**
+     * Appends {@code -gravity <gravity>}.
+     *
+     * @param gravity
+     *            gravity specification (for example {@code "center"})
+     * @return this builder
+     */
+    public GMCommand gravity(String gravity) {
+        return option("-gravity", requireNonBlank(gravity, "gravity"));
+    }
+
+    /**
+     * Appends {@code -extent <width>x<height>}.
+     *
+     * @param width
+     *            canvas width in pixels (must be positive)
+     * @param height
+     *            canvas height in pixels (must be positive)
+     * @return this builder
+     */
+    public GMCommand extent(int width, int height) {
+        requirePositiveDimensions(width, height);
+        return option("-extent", width + "x" + height);
+    }
+
+    /**
+     * Appends {@code -extent <width>x<height><+x|-x><+y|-y>}.
+     *
+     * @param width
+     *            canvas width in pixels (must be positive)
+     * @param height
+     *            canvas height in pixels (must be positive)
+     * @param x
+     *            horizontal offset in pixels
+     * @param y
+     *            vertical offset in pixels
+     * @return this builder
+     */
+    public GMCommand extent(int width, int height, int x, int y) {
+        requirePositiveDimensions(width, height);
+        return option("-extent", width + "x" + height + signedOffset(x) + signedOffset(y));
+    }
+
+    /**
+     * Appends {@code -trim}.
+     *
+     * @return this builder
+     */
+    public GMCommand trim() {
+        return flag("-trim");
+    }
+
+    /**
+     * Appends {@code -bordercolor <color>}.
+     *
+     * @param color
+     *            border color specification (for example {@code "transparent"})
+     * @return this builder
+     */
+    public GMCommand borderColor(String color) {
+        return option("-bordercolor", requireNonBlank(color, "color"));
+    }
+
+    /**
+     * Appends {@code -border <width>x<height>}.
+     *
+     * @param width
+     *            horizontal border width in pixels (must not be negative)
+     * @param height
+     *            vertical border height in pixels (must not be negative)
+     * @return this builder
+     */
+    public GMCommand border(int width, int height) {
+        if (width < 0 || height < 0) {
+            throw new IllegalArgumentException("border width and height must not be negative");
+        }
+        return option("-border", width + "x" + height);
+    }
+
+    /**
+     * Appends {@code -fuzz <value>} (or {@code -fuzz <value>%} when {@code percent} is {@code true}).
+     *
+     * @param value
+     *            fuzz distance (finite, non-negative, and at most 100 when {@code percent} is {@code true})
+     * @param percent
+     *            whether {@code value} is a percentage
+     * @return this builder
+     */
+    public GMCommand fuzz(double value, boolean percent) {
+        if (!Double.isFinite(value) || value < 0.0 || (percent && value > MAX_PERCENT)) {
+            throw new IllegalArgumentException(
+                    percent ? "fuzz percent must be a finite number between 0 and 100"
+                            : "fuzz value must be a finite non-negative number");
+        }
+        return option("-fuzz", percent ? value + "%" : Double.toString(value));
+    }
+
+    /**
+     * Appends {@code -transparent <color>}.
+     *
+     * @param color
+     *            color to make transparent
+     * @return this builder
+     */
+    public GMCommand transparent(String color) {
+        return option("-transparent", requireNonBlank(color, "color"));
+    }
+
+    /**
+     * Appends {@code +dither}.
+     *
+     * @return this builder
+     */
+    public GMCommand noDither() {
+        return flag("+dither");
+    }
+
+    /**
+     * Appends {@code -colors <count>}.
+     *
+     * @param count
+     *            maximum palette color count (must be positive)
+     * @return this builder
+     */
+    public GMCommand colors(int count) {
+        if (count <= 0) {
+            throw new IllegalArgumentException("colors count must be positive");
+        }
+        return option("-colors", Integer.toString(count));
+    }
+
+    /**
+     * Appends {@code -colorspace <colorspace>}.
+     *
+     * @param colorspace
+     *            target colorspace name (for example {@code "RGB"} or {@code "GRAY"})
+     * @return this builder
+     */
+    public GMCommand colorspace(String colorspace) {
+        return option("-colorspace", requireNonBlank(colorspace, "colorspace"));
+    }
+
+    /**
+     * Appends {@code -interlace <type>}.
+     *
+     * @param type
+     *            interlace scheme (for example {@code "None"}, {@code "Line"}, or {@code "Plane"})
+     * @return this builder
+     */
+    public GMCommand interlace(String type) {
+        return option("-interlace", requireNonBlank(type, "type"));
+    }
+
+    /**
+     * Appends {@code -compose <method>}.
+     *
+     * @param method
+     *            composite operator (for example {@code "Over"} or {@code "CopyOpacity"})
+     * @return this builder
+     */
+    public GMCommand compose(String method) {
+        return option("-compose", requireNonBlank(method, "method"));
+    }
+
+    /**
+     * Appends {@code -geometry <geometry>}.
+     *
+     * @param geometry
+     *            GraphicsMagick geometry specification
+     * @return this builder
+     */
+    public GMCommand geometry(String geometry) {
+        return option("-geometry", requireNonBlank(geometry, "geometry"));
+    }
+
+    /**
+     * Appends {@code -coalesce}.
+     *
+     * @return this builder
+     */
+    public GMCommand coalesce() {
+        return flag("-coalesce");
+    }
+
+    /**
+     * Appends {@code -deconstruct}.
+     *
+     * @return this builder
+     */
+    public GMCommand deconstruct() {
+        return flag("-deconstruct");
+    }
+
+    /**
+     * Appends {@code -define <key>=<value>}.
+     *
+     * @param key
+     *            definition key (must not be blank or contain whitespace)
+     * @param value
+     *            definition value (may be empty, must not be null)
+     * @return this builder
+     */
+    public GMCommand define(String key, String value) {
+        requireNonBlank(key, "key");
+        if (containsWhitespace(key)) {
+            throw new IllegalArgumentException("key must not contain whitespace");
+        }
+        Objects.requireNonNull(value, "value");
+        return option("-define", key + "=" + value);
     }
 
     /**
@@ -356,6 +739,19 @@ public final class GMCommand {
     }
 
     /**
+     * Sets a per-command execution timeout override used by {@link #execute(GMExecutor)}.
+     * A zero or negative duration disables the timeout for this command.
+     *
+     * @param timeout
+     *            timeout duration override
+     * @return this builder
+     */
+    public GMCommand timeout(Duration timeout) {
+        this.timeout = Objects.requireNonNull(timeout, "timeout");
+        return this;
+    }
+
+    /**
      * Returns an immutable copy of the command and its arguments.
      *
      * @return immutable command list
@@ -379,7 +775,59 @@ public final class GMCommand {
      */
     public String execute(GMExecutor executor) throws IOException, GMException, GMServiceException {
         Objects.requireNonNull(executor, "executor");
-        return executor.execute(toCommandList());
+        Duration configuredTimeout = this.timeout;
+        return configuredTimeout != null
+                ? executor.execute(toCommandList(), configuredTimeout)
+                : executor.execute(toCommandList());
+    }
+
+    /**
+     * Executes this command using the given {@link GMExecutor} with an explicit timeout override.
+     *
+     * @param executor
+     *            the executor to run the command against
+     * @param timeout
+     *            per-command timeout override (zero or negative disables timeout)
+     * @return the output returned by GraphicsMagick
+     * @throws IOException
+     *             when GraphicsMagick encounters an IO error
+     * @throws GMException
+     *             when GraphicsMagick returns a non-IO error
+     * @throws GMServiceException
+     *             when communicating with the GraphicsMagick process fails
+     */
+    public String execute(GMExecutor executor, Duration timeout)
+            throws IOException, GMException, GMServiceException {
+        Objects.requireNonNull(executor, "executor");
+        Objects.requireNonNull(timeout, "timeout");
+        return executor.execute(toCommandList(), timeout);
+    }
+
+    private static void requirePositiveDimensions(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("width and height must be positive");
+        }
+    }
+
+    private static String signedOffset(int offset) {
+        return offset >= 0 ? "+" + offset : Integer.toString(offset);
+    }
+
+    private static String prefixedPath(String format, String path) {
+        requireNonBlank(format, "format");
+        if (format.indexOf(':') >= 0 || containsWhitespace(format)) {
+            throw new IllegalArgumentException("format must not contain ':' or whitespace");
+        }
+        return format + ":" + path;
+    }
+
+    private static boolean containsWhitespace(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isWhitespace(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String requireNonBlank(String value, String name) {

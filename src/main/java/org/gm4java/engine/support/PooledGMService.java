@@ -17,13 +17,17 @@ package org.gm4java.engine.support;
 
 import org.gm4java.engine.GMConnection;
 import org.gm4java.engine.GMException;
+import org.gm4java.engine.GMExecutionListener;
+import org.gm4java.engine.GMExecutionListener.Outcome;
 import org.gm4java.engine.GMService;
 import org.gm4java.engine.GMServiceException;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.lang.ref.Cleaner;
+import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -58,12 +62,9 @@ public class PooledGMService implements GMService {
     @Override
     public String execute(String command, String @Nullable ... arguments)
             throws IOException, GMException, GMServiceException {
-        PooledGMConnection connection = pool.borrowObject();
-        try {
-            return connection.execute(command, arguments);
-        } finally {
-            pool.releaseObject(connection);
-        }
+        return executeWithListener(
+                ExecutionSupport.extractSubcommand(command),
+                connection -> connection.execute(command, arguments));
     }
 
     /**
@@ -71,11 +72,60 @@ public class PooledGMService implements GMService {
      */
     @Override
     public String execute(List<String> command) throws IOException, GMException, GMServiceException {
-        PooledGMConnection connection = pool.borrowObject();
+        return executeWithListener(
+                ExecutionSupport.extractSubcommand(command),
+                connection -> connection.execute(command));
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public String execute(List<String> command, Duration timeout)
+            throws IOException, GMException, GMServiceException {
+        Objects.requireNonNull(timeout, "timeout");
+        return executeWithListener(
+                ExecutionSupport.extractSubcommand(command),
+                connection -> connection.execute(command, timeout));
+    }
+
+    @FunctionalInterface
+    private interface ConnectionOperation {
+        String run(PooledGMConnection connection) throws IOException, GMException, GMServiceException;
+    }
+
+    private String executeWithListener(String subcommand, ConnectionOperation operation)
+            throws IOException, GMException, GMServiceException {
+        GMExecutionListener listener = pool.getExecutionListener();
+        if (GMExecutionListener.NOOP.equals(listener)) {
+            PooledGMConnection connection = pool.borrowObject();
+            try {
+                return operation.run(connection);
+            } finally {
+                pool.releaseObject(connection);
+            }
+        }
+        long borrowStart = System.nanoTime();
+        PooledGMConnection connection;
         try {
-            return connection.execute(command);
+            connection = pool.borrowObject();
+        } catch (Throwable t) {
+            Duration borrowWait = Duration.ofNanos(System.nanoTime() - borrowStart);
+            ExecutionSupport.notify(listener, subcommand, borrowWait, Duration.ZERO, ExecutionSupport.classify(t));
+            throw t;
+        }
+        long execStart = System.nanoTime();
+        Duration borrowWait = Duration.ofNanos(execStart - borrowStart);
+        Outcome outcome = Outcome.SUCCESS;
+        try {
+            return operation.run(connection);
+        } catch (Throwable t) {
+            outcome = ExecutionSupport.classify(t);
+            throw t;
         } finally {
+            Duration execDuration = Duration.ofNanos(System.nanoTime() - execStart);
             pool.releaseObject(connection);
+            ExecutionSupport.notify(listener, subcommand, borrowWait, execDuration, outcome);
         }
     }
 
@@ -200,15 +250,47 @@ public class PooledGMService implements GMService {
         @Override
         public String execute(String command, String @Nullable ... arguments)
                 throws IOException, GMException, GMServiceException {
-            synchronized (lock) {
-                return requireOpen().execute(command, arguments);
-            }
+            return executeWrapped(
+                    ExecutionSupport.extractSubcommand(command),
+                    conn -> conn.execute(command, arguments));
         }
 
         @Override
         public String execute(List<String> command) throws IOException, GMException, GMServiceException {
-            synchronized (lock) {
-                return requireOpen().execute(command);
+            return executeWrapped(
+                    ExecutionSupport.extractSubcommand(command),
+                    conn -> conn.execute(command));
+        }
+
+        @Override
+        public String execute(List<String> command, Duration timeout)
+                throws IOException, GMException, GMServiceException {
+            Objects.requireNonNull(timeout, "timeout");
+            return executeWrapped(
+                    ExecutionSupport.extractSubcommand(command),
+                    conn -> conn.execute(command, timeout));
+        }
+
+        private String executeWrapped(String subcommand, ConnectionOperation operation)
+                throws IOException, GMException, GMServiceException {
+            GMExecutionListener listener = pool.getExecutionListener();
+            if (GMExecutionListener.NOOP.equals(listener)) {
+                synchronized (lock) {
+                    return operation.run(requireOpen());
+                }
+            }
+            long execStart = System.nanoTime();
+            Outcome outcome = Outcome.SUCCESS;
+            try {
+                synchronized (lock) {
+                    return operation.run(requireOpen());
+                }
+            } catch (Throwable t) {
+                outcome = ExecutionSupport.classify(t);
+                throw t;
+            } finally {
+                ExecutionSupport.notify(
+                        listener, subcommand, Duration.ZERO, Duration.ofNanos(System.nanoTime() - execStart), outcome);
             }
         }
 

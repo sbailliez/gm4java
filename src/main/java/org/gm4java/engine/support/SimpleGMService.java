@@ -17,6 +17,8 @@ package org.gm4java.engine.support;
 
 import org.gm4java.engine.GMConnection;
 import org.gm4java.engine.GMException;
+import org.gm4java.engine.GMExecutionListener;
+import org.gm4java.engine.GMExecutionListener.Outcome;
 import org.gm4java.engine.GMService;
 import org.gm4java.engine.GMServiceException;
 import org.jspecify.annotations.Nullable;
@@ -47,6 +49,7 @@ public class SimpleGMService implements GMService {
     private volatile Map<String, String> environment = Map.of();
     private volatile Duration commandTimeout = Duration.ZERO;
     private volatile int maxOutputChars;
+    private volatile GMExecutionListener executionListener = GMExecutionListener.NOOP;
 
     /**
      * Create a new instance of SimpleGMService.
@@ -198,14 +201,33 @@ public class SimpleGMService implements GMService {
     }
 
     /**
+     * Gets the execution listener invoked after each GraphicsMagick command completes or fails.
+     *
+     * @return the configured {@link GMExecutionListener}
+     */
+    public GMExecutionListener getExecutionListener() {
+        return executionListener;
+    }
+
+    /**
+     * Sets the execution listener invoked after each GraphicsMagick command completes or fails.
+     *
+     * @param executionListener
+     *            the listener to set (defaults to {@link GMExecutionListener#NOOP})
+     */
+    public void setExecutionListener(GMExecutionListener executionListener) {
+        this.executionListener = Objects.requireNonNull(executionListener, "executionListener");
+    }
+
+    /**
      * {@inheritDoc}
      */
     @Override
     public String execute(String command, String @Nullable ... arguments)
             throws GMException, GMServiceException, IOException {
-        try (GMConnection connection = getConnection()) {
-            return connection.execute(command, arguments);
-        }
+        return executeWithListener(
+                ExecutionSupport.extractSubcommand(command),
+                connection -> connection.execute(command, arguments));
     }
 
     /**
@@ -213,8 +235,46 @@ public class SimpleGMService implements GMService {
      */
     @Override
     public String execute(List<String> command) throws GMException, GMServiceException, IOException {
+        return executeWithListener(
+                ExecutionSupport.extractSubcommand(command),
+                connection -> connection.execute(command));
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public String execute(List<String> command, Duration timeout)
+            throws GMException, GMServiceException, IOException {
+        Objects.requireNonNull(timeout, "timeout");
+        return executeWithListener(
+                ExecutionSupport.extractSubcommand(command),
+                connection -> connection.execute(command, timeout));
+    }
+
+    @FunctionalInterface
+    private interface ConnectionOperation {
+        String run(GMConnection connection) throws IOException, GMException, GMServiceException;
+    }
+
+    private String executeWithListener(String subcommand, ConnectionOperation operation)
+            throws IOException, GMException, GMServiceException {
+        GMExecutionListener listener = executionListener;
+        if (GMExecutionListener.NOOP.equals(listener)) {
+            try (GMConnection connection = getConnection()) {
+                return operation.run(connection);
+            }
+        }
+        long execStart = System.nanoTime();
+        Outcome outcome = Outcome.SUCCESS;
         try (GMConnection connection = getConnection()) {
-            return connection.execute(command);
+            return operation.run(connection);
+        } catch (Throwable t) {
+            outcome = ExecutionSupport.classify(t);
+            throw t;
+        } finally {
+            ExecutionSupport.notify(
+                    listener, subcommand, Duration.ZERO, Duration.ofNanos(System.nanoTime() - execStart), outcome);
         }
     }
 

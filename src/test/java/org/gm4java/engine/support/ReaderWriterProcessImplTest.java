@@ -215,4 +215,29 @@ class ReaderWriterProcessImplTest {
         verify(process).destroy();
         verify(outputStream, atLeastOnce()).close();
     }
+
+    @Test
+    void destroyGracefully_sendsExitAndAvoidsSigtermWhenProcessExits() throws Exception {
+        when(process.isAlive()).thenReturn(true);
+        when(process.waitFor(any(Long.class), any())).thenReturn(true);
+
+        ReaderWriterProcessImpl impl = sut();
+        impl.destroyGracefully();
+        impl.destroyGracefully();
+
+        verify(outputStream, atLeastOnce()).write(any(byte[].class), any(int.class), any(int.class));
+        verify(process, org.mockito.Mockito.never()).destroy();
+        verify(process, org.mockito.Mockito.never()).destroyForcibly();
+    }
+
+    @Test
+    void destroyGracefully_fallsBackToTerminateWhenProcessIgnoresExit() throws Exception {
+        when(process.isAlive()).thenReturn(true);
+        when(process.waitFor(any(Long.class), any())).thenReturn(false);
+
+        sut().destroyGracefully();
+
+        verify(process).destroy();
+        verify(process).destroyForcibly();
+    }
 }

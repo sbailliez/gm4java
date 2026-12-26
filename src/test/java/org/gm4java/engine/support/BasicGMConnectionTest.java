@@ -126,8 +126,10 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
                 new BufferedReader(new StringReader("__GM4JAVA_OK_\n__GM4JAVA_OK_0123456789abcdef__\n")));
 
         assertThatThrownBy(() -> bounded.execute("identify"))
-                .isInstanceOf(GMServiceException.class)
-                .hasMessageContaining("maximum allowed size");
+                .isInstanceOf(org.gm4java.engine.GMOutputLimitExceededException.class)
+                .hasMessageContaining("maximum allowed size")
+                .satisfies(ex -> assertThat(
+                        ((org.gm4java.engine.GMOutputLimitExceededException) ex).getMaxOutputChars()).isEqualTo(5));
         verify(process).destroy();
     }
 
@@ -173,8 +175,10 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
         when(process.getReader()).thenReturn(new BufferedReader(new StringReader("123456\n789012\nOK\n")));
 
         assertThatThrownBy(() -> bounded.execute("identify"))
-                .isInstanceOf(GMServiceException.class)
-                .hasMessageContaining("maximum allowed size");
+                .isInstanceOf(org.gm4java.engine.GMOutputLimitExceededException.class)
+                .hasMessageContaining("maximum allowed size")
+                .satisfies(ex -> assertThat(
+                        ((org.gm4java.engine.GMOutputLimitExceededException) ex).getMaxOutputChars()).isEqualTo(10));
         verify(process).destroy();
     }
 
@@ -184,8 +188,10 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
         when(process.getReader()).thenReturn(new BufferedReader(new StringReader("123456789012345")));
 
         assertThatThrownBy(() -> bounded.execute("identify"))
-                .isInstanceOf(GMServiceException.class)
-                .hasMessageContaining("maximum allowed size");
+                .isInstanceOf(org.gm4java.engine.GMOutputLimitExceededException.class)
+                .hasMessageContaining("maximum allowed size")
+                .satisfies(ex -> assertThat(
+                        ((org.gm4java.engine.GMOutputLimitExceededException) ex).getMaxOutputChars()).isEqualTo(10));
         verify(process).destroy();
     }
 
@@ -268,12 +274,35 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
         long startNanos = System.nanoTime();
 
         assertThatThrownBy(() -> timed.execute("ping"))
-                .isInstanceOf(GMServiceException.class)
-                .hasMessageContaining("timed out");
+                .isInstanceOf(org.gm4java.engine.GMTimeoutException.class)
+                .hasMessageContaining("timed out")
+                .satisfies(ex -> assertThat(((org.gm4java.engine.GMTimeoutException) ex).getTimeout())
+                        .isEqualTo(Duration.ofMillis(100)));
 
         long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
         assertThat(elapsedMillis).isLessThan(2000L);
         assertThat(sleeping.isAlive()).isFalse();
+    }
+
+    @Test
+    void execute_withExplicitTimeout_overridesDefaultTimeout() throws Exception {
+        // Default disabled (ZERO), short per-command timeout fires GMTimeoutException
+        ReaderWriterProcess sleeping = new ReaderWriterProcessImpl("sleep", "5");
+        BasicGMConnection noDefault = new BasicGMConnection(sleeping, Duration.ZERO);
+        Duration shortTimeout = Duration.ofMillis(80);
+        assertThatThrownBy(() -> noDefault.execute(List.of("ping"), shortTimeout))
+                .isInstanceOf(org.gm4java.engine.GMTimeoutException.class)
+                .satisfies(ex -> assertThat(((org.gm4java.engine.GMTimeoutException) ex).getTimeout())
+                        .isEqualTo(shortTimeout));
+        assertThat(sleeping.isAlive()).isFalse();
+
+        // Short default timeout overridden by Duration.ZERO succeeds without timing out
+        BasicGMConnection shortDefault = new BasicGMConnection(process, Duration.ofMillis(1));
+        when(reader.readLine()).thenAnswer(inv -> {
+            Thread.sleep(30);
+            return "OK";
+        });
+        assertThat(shortDefault.execute(List.of("ping"), Duration.ZERO)).isEmpty();
     }
 
     @Override

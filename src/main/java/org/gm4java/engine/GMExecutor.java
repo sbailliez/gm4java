@@ -18,7 +18,9 @@ package org.gm4java.engine;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * An interface to execute command using the underlying GraphicsMagick Process.
@@ -85,4 +87,33 @@ public interface GMExecutor {
      * @see #execute(String, String...)
      */
     String execute(List<String> command) throws IOException, GMException, GMServiceException;
+
+    /**
+     * Executes the command using the underlying GraphicsMagick process with an explicit per-command timeout override.
+     * <p>
+     * A zero or negative duration disables the timeout for this invocation. Implementations that do not support
+     * per-command timeouts delegate to {@link #execute(List)}.
+     *
+     * @param command
+     *            the command and arguments to be executed
+     * @param timeout
+     *            per-command execution timeout override (zero or negative disables timeout)
+     * @return the output from GraphicsMagick as the result of executing the command
+     * @throws NullPointerException
+     *             when {@code command}, any element of {@code command}, or {@code timeout} is null
+     * @throws IllegalArgumentException
+     *             when {@code command} is empty
+     * @throws IOException
+     *             when GM encounters an IO error executing the command
+     * @throws GMException
+     *             when GraphicsMagick returns a non-IO error executing the command
+     * @throws GMServiceException
+     *             when there is an error communicating with the underlying GraphicsMagick process (including
+     *             {@link GMTimeoutException} and {@link GMOutputLimitExceededException})
+     */
+    default String execute(List<String> command, Duration timeout)
+            throws IOException, GMException, GMServiceException {
+        Objects.requireNonNull(timeout, "timeout");
+        return execute(command);
+    }
 }

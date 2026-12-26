@@ -189,6 +189,31 @@ class SimpleGMServiceTest extends AbstractGMConnectionTest {
                 .hasMessageContaining("missing gm");
     }
 
+    @Test
+    void executionListener_andTimeoutOverride_workOnSimpleGMService() throws Exception {
+        java.util.List<org.gm4java.engine.GMExecutionListener.ExecutionEvent> events =
+                new java.util.ArrayList<>();
+        sut.setExecutionListener(events::add);
+        assertThat(sut.getExecutionListener()).isNotNull();
+        assertThatThrownBy(() -> sut.setExecutionListener(null)).isInstanceOf(NullPointerException.class);
+
+        when(process.getReader()).thenReturn(
+                new java.io.BufferedReader(new java.io.StringReader("ok\nOK\n")),
+                new java.io.BufferedReader(new java.io.StringReader("bad\nNG\n")),
+                new java.io.BufferedReader(new java.io.StringReader("ok2\nOK\n")));
+        assertThat(sut.execute("identify -ping")).isEqualTo("ok");
+        assertThatThrownBy(() -> sut.execute(List.of("bad"))).isInstanceOf(GMException.class);
+        assertThat(sut.execute(List.of("ping"), java.time.Duration.ofSeconds(5))).isEqualTo("ok2");
+
+        assertThat(events).extracting(org.gm4java.engine.GMExecutionListener.ExecutionEvent::command)
+                .containsExactly("identify", "bad", "ping");
+        assertThat(events).extracting(org.gm4java.engine.GMExecutionListener.ExecutionEvent::outcome)
+                .containsExactly(
+                        org.gm4java.engine.GMExecutionListener.Outcome.SUCCESS,
+                        org.gm4java.engine.GMExecutionListener.Outcome.GM_ERROR,
+                        org.gm4java.engine.GMExecutionListener.Outcome.SUCCESS);
+    }
+
     @Override
     protected GMConnection sut() throws Exception {
         if (connection == null) {

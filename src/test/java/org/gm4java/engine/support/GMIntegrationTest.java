@@ -256,4 +256,71 @@ class GMIntegrationTest {
             }
         }
     }
+
+    @Test
+    void gmCommand_extendedWorkflowsAndPerCommandTimeout_workAgainstRealGM() throws Exception {
+        Path input = copySampleImage();
+        Path cropped = tempDir.resolve("cropped.out");
+        Path padded = tempDir.resolve("padded.png");
+
+        List<org.gm4java.engine.GMExecutionListener.ExecutionEvent> events =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        GMConnectionPoolConfig config = GMConnectionPoolConfig.builder()
+                .maxActive(1)
+                .openMpThreads(1)
+                .commandTimeout(Duration.ofSeconds(10))
+                .executionListener(events::add)
+                .build();
+
+        try (PooledGMService service = new PooledGMService(config)) {
+            GMCommand.convert()
+                    .input("png", input)
+                    .autoOrient()
+                    .strip()
+                    .crop(120, 80, 10, 20)
+                    .output("png", cropped)
+                    .execute(service);
+            assertThat(GMCommand.identify().ping().format("%w %h %m").input(cropped).execute(service))
+                    .isEqualTo("120 80 PNG");
+
+            GMCommand.convert()
+                    .input(cropped)
+                    .resize(60, 60)
+                    .background("white")
+                    .gravity("center")
+                    .extent(100, 100)
+                    .trim()
+                    .borderColor("transparent")
+                    .border(5, 5)
+                    .output("png", padded)
+                    .execute(service);
+            assertThat(padded).exists();
+
+            String trimInfo = GMCommand.convert()
+                    .input(padded)
+                    .format("%@")
+                    .outputInfo()
+                    .execute(service);
+            assertThat(trimInfo).matches("\\d+x\\d+[+-]\\d+[+-]\\d+");
+
+            assertThatThrownBy(() -> GMCommand.convert()
+                    .arg("-size").arg("1200x1200")
+                    .arg("plasma:fractal")
+                    .arg("-blur").arg("0x15")
+                    .arg("null:")
+                    .timeout(Duration.ofMillis(80))
+                    .execute(service))
+                    .isInstanceOf(org.gm4java.engine.GMTimeoutException.class)
+                    .satisfies(ex -> assertThat(((org.gm4java.engine.GMTimeoutException) ex).getTimeout())
+                            .isEqualTo(Duration.ofMillis(80)));
+
+            assertThat(events).extracting(org.gm4java.engine.GMExecutionListener.ExecutionEvent::outcome)
+                    .containsExactly(
+                            org.gm4java.engine.GMExecutionListener.Outcome.SUCCESS,
+                            org.gm4java.engine.GMExecutionListener.Outcome.SUCCESS,
+                            org.gm4java.engine.GMExecutionListener.Outcome.SUCCESS,
+                            org.gm4java.engine.GMExecutionListener.Outcome.SUCCESS,
+                            org.gm4java.engine.GMExecutionListener.Outcome.TIMEOUT);
+        }
+    }
 }

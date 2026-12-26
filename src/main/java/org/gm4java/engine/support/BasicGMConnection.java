@@ -17,7 +17,9 @@ package org.gm4java.engine.support;
 
 import org.gm4java.engine.GMConnection;
 import org.gm4java.engine.GMException;
+import org.gm4java.engine.GMOutputLimitExceededException;
 import org.gm4java.engine.GMServiceException;
+import org.gm4java.engine.GMTimeoutException;
 import org.jspecify.annotations.Nullable;
 
 import java.io.BufferedReader;
@@ -98,11 +100,22 @@ class BasicGMConnection implements GMConnection {
         List<String> argList = arguments == null || arguments.length == 0 ? List.of() : Arrays.asList(arguments);
         validateArguments(argList);
         String formattedLine = formatCommandLine(command, argList);
-        return executeFormatted(formattedLine);
+        return executeFormatted(formattedLine, commandTimeout);
     }
 
     @Override
     public final String execute(List<String> command) throws IOException, GMException, GMServiceException {
+        return executeFormatted(formatListCommand(command), commandTimeout);
+    }
+
+    @Override
+    public final String execute(List<String> command, Duration timeout)
+            throws IOException, GMException, GMServiceException {
+        Objects.requireNonNull(timeout, "timeout");
+        return executeFormatted(formatListCommand(command), timeout);
+    }
+
+    private static String formatListCommand(List<String> command) {
         Objects.requireNonNull(command, "Argument 'command' must not be null");
         if (command.isEmpty()) {
             throw new IllegalArgumentException("Argument 'command' must not be empty");
@@ -115,8 +128,7 @@ class BasicGMConnection implements GMConnection {
         if (subcommand.trim().equalsIgnoreCase("set")) {
             throw new IllegalArgumentException("Command 'set' is not permitted in batch mode");
         }
-        String formattedLine = formatCommandLine(null, command);
-        return executeFormatted(formattedLine);
+        return formatCommandLine(null, command);
     }
 
     @Override
@@ -129,12 +141,30 @@ class BasicGMConnection implements GMConnection {
         current.destroy();
     }
 
+    void closeGracefully() {
+        ReaderWriterProcess current = process;
+        if (current == null) {
+            return;
+        }
+        process = null;
+        if (current instanceof ReaderWriterProcessImpl impl) {
+            impl.destroyGracefully();
+        } else {
+            current.destroy();
+        }
+    }
+
     boolean isAlive() {
         ReaderWriterProcess current = process;
         return current != null && current.isAlive();
     }
 
     protected String executeFormatted(String formattedLine)
+            throws IOException, GMException, GMServiceException {
+        return executeFormatted(formattedLine, commandTimeout);
+    }
+
+    protected String executeFormatted(String formattedLine, Duration effectiveTimeout)
             throws IOException, GMException, GMServiceException {
         ReaderWriterProcess current = process;
         if (current == null) {
@@ -143,9 +173,9 @@ class BasicGMConnection implements GMConnection {
 
         AtomicInteger timeoutState = null;
         ScheduledFuture<?> timeoutTask = null;
-        if (!commandTimeout.isZero() && !commandTimeout.isNegative()) {
+        if (!effectiveTimeout.isZero() && !effectiveTimeout.isNegative()) {
             timeoutState = new AtomicInteger(STATE_RUNNING);
-            timeoutTask = scheduleTimeout(current, timeoutState);
+            timeoutTask = scheduleTimeout(current, effectiveTimeout, timeoutState);
         }
         try {
             sendCommandLine(current, formattedLine);
@@ -153,14 +183,14 @@ class BasicGMConnection implements GMConnection {
             if (timeoutState != null && !timeoutState.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
                 process = null;
                 current.destroy();
-                throw timeoutException(null);
+                throw timeoutException(effectiveTimeout, null);
             }
             return result;
         } catch (Throwable t) {
             if (timeoutState != null && !timeoutState.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
                 process = null;
                 current.destroy();
-                throw timeoutException(t);
+                throw timeoutException(effectiveTimeout, t);
             }
             throw t;
         } finally {
@@ -231,17 +261,21 @@ class BasicGMConnection implements GMConnection {
         return TimeoutScheduler.INSTANCE.schedule(destroyAction, timeoutNanos, TimeUnit.NANOSECONDS);
     }
 
-    private ScheduledFuture<?> scheduleTimeout(ReaderWriterProcess current, AtomicInteger timeoutState) {
-        return scheduleDestroy(commandTimeout, () -> {
+    private ScheduledFuture<?> scheduleTimeout(
+            ReaderWriterProcess current,
+            Duration effectiveTimeout,
+            AtomicInteger timeoutState) {
+        return scheduleDestroy(effectiveTimeout, () -> {
             if (timeoutState.compareAndSet(STATE_RUNNING, STATE_TIMED_OUT)) {
                 Thread.ofVirtual().name("gm4java-destroy").start(current::destroy);
             }
         });
     }
 
-    private GMServiceException timeoutException(@Nullable Throwable cause) {
-        String message = "GraphicsMagick command timed out after " + commandTimeout;
-        return cause == null ? new GMServiceException(message) : new GMServiceException(message, cause);
+    private GMTimeoutException timeoutException(Duration effectiveTimeout, @Nullable Throwable cause) {
+        return cause == null
+                ? new GMTimeoutException(effectiveTimeout)
+                : new GMTimeoutException(effectiveTimeout, cause);
     }
 
     private static String formatCommandLine(@Nullable String command, List<String> arguments) {
@@ -439,13 +473,12 @@ class BasicGMConnection implements GMConnection {
         }
     }
 
-    private GMServiceException outputExceededException() {
+    private GMOutputLimitExceededException outputExceededException() {
         trimBuffersIfOversized();
         sb.setLength(0);
         lineBuf.setLength(0);
         close();
-        return new GMServiceException(
-                "GraphicsMagick output exceeded maximum allowed size of " + maxOutputChars + " characters");
+        return new GMOutputLimitExceededException(maxOutputChars);
     }
 
     private void trimBuffersIfOversized() {

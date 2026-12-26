@@ -60,6 +60,7 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ReaderWriterProcessImpl.class);
     private static final Cleaner CLEANER = Cleaner.create();
+    private static final long GRACEFUL_EXIT_WAIT_MILLIS = 200L;
     private static final long GRACEFUL_DESTROY_TIMEOUT_MILLIS = 500L;
     private static final long FORCE_DESTROY_WAIT_MILLIS = 250L;
 
@@ -155,6 +156,11 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
         cleanable.clean();
     }
 
+    void destroyGracefully() {
+        state.runGracefully();
+        cleanable.clean();
+    }
+
     private static final class CleanupState implements Runnable {
         private final Process process;
         private final OutputStream outputStream;
@@ -190,6 +196,39 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
             // BufferedReader.read() or BufferedWriter.write() unblock instead of deadlocking on stream locks.
             try {
                 terminateProcess();
+            } finally {
+                quietlyClose(outputStream);
+                quietlyClose(inputStream);
+                quietlyClose(writer);
+                quietlyClose(reader);
+            }
+        }
+
+        synchronized void runGracefully() {
+            if (destroyed) {
+                return;
+            }
+            destroyed = true;
+            boolean exited = false;
+            try {
+                try {
+                    writer.write("exit" + System.lineSeparator());
+                    writer.flush();
+                } catch (IOException e) {
+                    LOGGER.debug("Failed to send graceful exit to GraphicsMagick: {}", e.getMessage(), e);
+                }
+                quietlyClose(writer);
+                quietlyClose(outputStream);
+                try {
+                    exited = !process.isAlive() || process.waitFor(GRACEFUL_EXIT_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if (!exited) {
+                    terminateProcess();
+                } else {
+                    destroyDescendants(snapshotDescendants(), true);
+                }
             } finally {
                 quietlyClose(outputStream);
                 quietlyClose(inputStream);

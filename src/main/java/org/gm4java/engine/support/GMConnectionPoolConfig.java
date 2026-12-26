@@ -19,6 +19,7 @@ import org.apache.commons.pool2.PooledObjectFactory;
 import org.apache.commons.pool2.impl.GenericObjectPool;
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.gm4java.engine.GMConnection;
+import org.gm4java.engine.GMExecutionListener;
 
 import java.nio.file.Path;
 import java.time.Duration;
@@ -67,6 +68,7 @@ public class GMConnectionPoolConfig {
     private Duration commandTimeout = Duration.ZERO;
     private Duration maxConnectionLifetime = Duration.ZERO;
     private int maxOutputChars;
+    private GMExecutionListener executionListener = GMExecutionListener.NOOP;
 
     /**
      * Creates a new configuration with default settings (JMX disabled by default).
@@ -95,6 +97,7 @@ public class GMConnectionPoolConfig {
         this.commandTimeout = source.commandTimeout;
         this.maxConnectionLifetime = source.maxConnectionLifetime;
         this.maxOutputChars = source.maxOutputChars;
+        this.executionListener = source.executionListener;
         this.environment.putAll(source.environment);
     }
 
@@ -639,6 +642,25 @@ public class GMConnectionPoolConfig {
     }
 
     /**
+     * Gets the execution listener invoked after each GraphicsMagick command completes or fails.
+     *
+     * @return the configured {@link GMExecutionListener}
+     */
+    public GMExecutionListener getExecutionListener() {
+        return executionListener;
+    }
+
+    /**
+     * Sets the execution listener invoked after each GraphicsMagick command completes or fails.
+     *
+     * @param executionListener
+     *            the listener to set (defaults to {@link GMExecutionListener#NOOP})
+     */
+    public void setExecutionListener(GMExecutionListener executionListener) {
+        this.executionListener = Objects.requireNonNull(executionListener, "executionListener");
+    }
+
+    /**
      * Returns an immutable copy of the extra environment variables passed to GraphicsMagick processes.
      *
      * @return extra environment variables
@@ -893,6 +915,11 @@ public class GMConnectionPoolConfig {
 
         public Builder maxOutputChars(int maxOutputChars) {
             target.setMaxOutputChars(maxOutputChars);
+            return this;
+        }
+
+        public Builder executionListener(GMExecutionListener executionListener) {
+            target.setExecutionListener(executionListener);
             return this;
         }
 
