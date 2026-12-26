@@ -8,10 +8,13 @@ This repository is a modernized fork of [sharneng/gm4java](https://github.com/sh
 
 ## Modules
 
-This repository publishes two Maven artifacts under `com.sharneng:gm4java-parent`:
+This repository publishes Maven artifacts under `com.sharneng:gm4java-parent`:
 
 - **`com.sharneng:gm4java-client`** (`gm4java-client/`) — Standalone **zero-runtime-dependency** Java 25 GraphicsMagick client (only `org.jspecify:jspecify` compile annotations; uses JDK `System.Logger`, no `commons-pool2`, no `slf4j-api`, no `im4java`).
 - **`com.sharneng:gm4java`** (`gm4java/`) — Exact backward-compatible artifact preserving `org.gm4java.engine.*`, `org.gm4java.engine.support.*` (Apache Commons Pool 2), and optional (`provided`) `org.gm4java.im4java.*`.
+- **`com.sharneng:gm4java-ffm`** (`gm4java-ffm/`) — In-process Java 25 FFM bindings directly to `libGraphicsMagickWand` (opaque handle ABI across Q8/Q16/Q32 builds).
+- **`com.sharneng:gm4java-ffm-generator`** (`gm4java-ffm-generator/`) — Build-time Clang JSON AST code generator for `gm4java-ffm`.
+- **`com.sharneng:gm4java-benchmarks`** (`gm4java-benchmarks/`) — JMH benchmark suite comparing `GMClient` (batch and streaming), `GMFfm`, and optional `vips-ffm`.
 
 ## What's New in 2.0 (Modernization)
 
@@ -361,6 +364,77 @@ The generated layers (`org.gm4java.ffm.raw`, `org.gm4java.ffm.enums`, and `*Base
 ./gm4java-ffm-generator/regenerate.sh           # local clang + GM headers
 ./gm4java-ffm-generator/regenerate.sh --docker  # pinned Debian container build
 ```
+
+## Benchmarks (`gm4java-benchmarks`)
+
+The `gm4java-benchmarks` module provides a JMH suite covering four workloads — `Identify`, `Resize`, `FanOut`, and `Concurrency` (1/4/8 threads) — comparing `GMClient` (warm `gm batch` and zero-temp-file streaming), `GMFfm`, and optional `vips-ffm` (`com.lopcode.vips-ffm:vips-ffm-core:1.11.2`).
+
+### Running the Suite
+
+`vips-ffm` benchmarks live in separate classes, so GM-only runs never load `libvips` and normal Maven builds never require `libvips-dev`:
+
+```bash
+mvn -pl gm4java-benchmarks -am package -DskipTests
+java --enable-native-access=ALL-UNNAMED \
+  -cp "gm4java-benchmarks/target/classes:$(cat gm4java-benchmarks/target/runtime.classpath)" \
+  org.gm4java.benchmarks.BenchmarkRunner --quick
+```
+
+Supported runner modes:
+
+- `--quick` — GM-only 4-workload quick suite (no `libvips` required)
+- `--quick-vips` (or `--quick --with-vips`) — full 3-way comparison (`GMClient` vs `GMFfm` vs `vips-ffm`)
+- `--vips-only` — `vips-ffm` workloads only (automatically locates macOS Homebrew dylibs in `/opt/homebrew/lib` or `/usr/local/lib`)
+- Any standard JMH arguments (for example `IdentifyBenchmark -f 1 -wi 2 -i 3`)
+
+### Fairness Controls
+
+All comparisons use identical deterministic photographic-like JPEG fixtures (gradient, shapes, and fine noise at `Q=90`), output `Q=85`, stripped metadata (`strip` / `keep=0`), `Lanczos` / `Lanczos3` resampling, single-threaded per-operation execution (`OMP_NUM_THREADS=1`, `ThreadsResource=1`, `vips_concurrency_set(1)`), and disabled libvips operation cache (`vips_cache_set_max(0)`).
+
+### Sample Results (JDK 25.0.5.1, macOS arm64, GM 1.3.49 vs `libvips` via `vips-ffm-core:1.11.2`)
+
+#### 1. `identify` (average time, lower is better)
+
+| Input | Size | `GMClient` | `GMFfm` | `vips-ffm` |
+|---|---|---:|---:|---:|
+| `Path` (header-only) | `800x600` | 0.085 ms | **0.048 ms** | 0.351 ms |
+| `Path` (header-only) | `4000x3000` | 0.091 ms | **0.046 ms** | 0.423 ms |
+| `byte[]` | `800x600` | 12.492 ms | 1.629 ms | **0.032 ms** |
+| `byte[]` | `4000x3000` | 11.772 ms | 39.331 ms | **0.082 ms** |
+
+#### 2. `byte[] -> resize(300x225) -> byte[]` (average time, lower is better)
+
+| Path | `800x600` | `4000x3000` |
+|---|---:|---:|
+| `GMClient` batch + temp files | 5.566 ms | 31.624 ms |
+| `GMClient` streaming pipes | 15.159 ms | 42.388 ms |
+| `GMFfm` + DCT size hint | 4.999 ms | 29.271 ms |
+| `vips-ffm` `thumbnailBuffer` | **3.547 ms** | **26.463 ms** |
+| `GMFfm` no size hint | 5.345 ms | 99.611 ms |
+| `vips-ffm` `jpegloadBuffer` + `resize` (no shrink-on-load) | **2.646 ms** | **37.708 ms** |
+
+#### 3. Fan-Out `4000x3000 -> 1600 + 800 + 300` (average time, lower is better)
+
+| Strategy | `GMClient` | `GMFfm` | `vips-ffm` |
+|---|---:|---:|---:|
+| Single-decode cascade | 143.787 ms | 143.768 ms | **64.224 ms** |
+| Naive 3× separate decode | 191.950 ms | 301.086 ms | **113.286 ms** |
+
+#### 4. Concurrency scaling `800x600 -> 300x225` (throughput, higher is better)
+
+| Implementation | 1 thread | 4 threads | 8 threads |
+|---|---:|---:|---:|
+| `GMClient` batch | 194.8 ops/s | 638.3 ops/s | 1,113.1 ops/s |
+| `GMClient` streaming | 55.6 ops/s | 195.6 ops/s | 279.1 ops/s |
+| `GMFfm` | 193.6 ops/s | **685.7 ops/s** | **1,253.5 ops/s** |
+| `vips-ffm` (`thumbnailBuffer`) | **278.2 ops/s** | 680.3 ops/s | 560.7 ops/s |
+
+Key takeaways:
+
+- **Header-only `identify(Path)`**: `GMFfm` (`0.046 ms`) and `GMClient` (`0.091 ms`) are **5–9× faster** than `vips-ffm` (`0.423 ms`) because `libvips` incurs loader/GObject setup overhead.
+- **`identify(byte[])`**: `vips-ffm` (`0.082 ms`) wins decisively via lazy buffer header parsing; `GMFfm` decodes because `MagickWand` does not expose `MagickPingImageBlob`.
+- **Single resize with DCT shrink-on-load**: `vips-ffm` (`26.5 ms`), `GMFfm` (`29.3 ms`), and `GMClient` batch (`31.6 ms`) are within ~20% on 12 MP JPEGs; without shrink-on-load, `libvips` is **2.6× faster** (`37.7 ms` vs `99.6 ms`).
+- **Fan-out & scaling**: `vips-ffm` leads single-thread 3-variant fan-out by **2.2×** (`64.2 ms` vs `143.8 ms`), while `GMFfm` (`1,253.5 ops/s`) and `GMClient` batch (`1,113.1 ops/s`) scale far better to 8 concurrent threads than `vips-ffm` (`560.7 ops/s`).
 
 ## Credits & License
 

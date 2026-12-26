@@ -23,8 +23,8 @@ import org.openjdk.jmh.runner.options.TimeValue;
 
 /**
  * Executable entry point for the {@code gm4java-benchmarks} JMH suite.
- * Pass {@code --quick} for a compact 4-workload run (including 1/4/8-thread scaling and GC profiling),
- * or pass standard JMH CLI arguments.
+ * Pass {@code --quick} for GM-only runs, {@code --quick-vips} (or {@code --quick --with-vips}) to include
+ * {@code vips-ffm} comparisons, {@code --vips-only} for {@code vips-ffm} only, or standard JMH CLI arguments.
  */
 public final class BenchmarkRunner {
     private static final int QUICK_WARMUPS = 2;
@@ -38,23 +38,42 @@ public final class BenchmarkRunner {
      * Runs the benchmark suite.
      *
      * @param args
-     *            {@code --quick} or standard JMH command-line arguments
+     *            {@code --quick}, {@code --quick-vips}, {@code --vips-only}, or standard JMH CLI arguments
      * @throws Exception
      *             if JMH fails to execute
      */
     public static void main(String[] args) throws Exception {
         if (args.length == 1 && "--quick".equals(args[0])) {
-            runQuickSuite();
+            runQuickSuite(true, false);
+            return;
+        }
+        if ((args.length == 1 && "--quick-vips".equals(args[0]))
+                || (args.length == 2 && "--quick".equals(args[0]) && "--with-vips".equals(args[1]))) {
+            runQuickSuite(true, true);
+            return;
+        }
+        if (args.length == 1 && "--vips-only".equals(args[0])) {
+            runQuickSuite(false, true);
             return;
         }
         org.openjdk.jmh.Main.main(args);
     }
 
-    private static void runQuickSuite() throws Exception {
-        Options singleThread = new OptionsBuilder()
-                .include(IdentifyBenchmark.class.getSimpleName())
-                .include(ResizeBenchmark.class.getSimpleName())
-                .include(FanOutBenchmark.class.getSimpleName())
+    private static void runQuickSuite(boolean includeGm, boolean includeVips) throws Exception {
+        OptionsBuilder singleBuilder = new OptionsBuilder();
+        if (includeGm) {
+            singleBuilder
+                    .include(exactClassPattern(IdentifyBenchmark.class))
+                    .include(exactClassPattern(ResizeBenchmark.class))
+                    .include(exactClassPattern(FanOutBenchmark.class));
+        }
+        if (includeVips) {
+            singleBuilder
+                    .include(exactClassPattern(VipsIdentifyBenchmark.class))
+                    .include(exactClassPattern(VipsResizeBenchmark.class))
+                    .include(exactClassPattern(VipsFanOutBenchmark.class));
+        }
+        Options singleThread = singleBuilder
                 .warmupIterations(QUICK_WARMUPS)
                 .warmupTime(TimeValue.seconds(1))
                 .measurementIterations(QUICK_ITERATIONS)
@@ -66,8 +85,14 @@ public final class BenchmarkRunner {
         new Runner(singleThread).run();
 
         for (int threads : SCALING_THREADS) {
-            Options scaling = new OptionsBuilder()
-                    .include(ConcurrencyBenchmark.class.getSimpleName())
+            OptionsBuilder scalingBuilder = new OptionsBuilder();
+            if (includeGm) {
+                scalingBuilder.include(exactClassPattern(ConcurrencyBenchmark.class));
+            }
+            if (includeVips) {
+                scalingBuilder.include(exactClassPattern(VipsConcurrencyBenchmark.class));
+            }
+            Options scaling = scalingBuilder
                     .threads(threads)
                     .warmupIterations(QUICK_WARMUPS)
                     .warmupTime(TimeValue.seconds(1))
@@ -78,5 +103,9 @@ public final class BenchmarkRunner {
                     .build();
             new Runner(scaling).run();
         }
+    }
+
+    private static String exactClassPattern(Class<?> benchmarkClass) {
+        return "\\." + benchmarkClass.getSimpleName() + "\\.";
     }
 }

@@ -14,7 +14,7 @@
     <packaging>jar</packaging>
 
     <name>gm4java-benchmarks</name>
-    <description>JMH benchmark suite comparing GMClient (batch and streaming) against GMFfm (libGraphicsMagickWand FFM)</description>
+    <description>JMH benchmark suite comparing GMClient (batch and streaming) against GMFfm (libGraphicsMagickWand FFM) and optional vips-ffm</description>
 
     <dependencies>
         <dependency>
@@ -39,6 +39,11 @@
             <artifactId>jmh-generator-annprocess</artifactId>
             <version>${jmh.version}</version>
             <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.lopcode.vips-ffm</groupId>
+            <artifactId>vips-ffm-core</artifactId>
+            <version>${vips-ffm.version}</version>
         </dependency>
     </dependencies>
 
