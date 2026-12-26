@@ -326,6 +326,136 @@ class GMConnectionPoolTest {
     }
 
     @Test
+    void config_builderEnvironmentMap_mergesInsteadOfClearingPriorLimits() {
+        GMConnectionPoolConfig merged = GMConnectionPoolConfig.builder()
+                .openMpThreads(1)
+                .memoryLimit("256MiB")
+                .environment(java.util.Map.of("CUSTOM", "value"))
+                .build();
+        assertThat(merged.getEnvironment())
+                .containsEntry("OMP_NUM_THREADS", "1")
+                .containsEntry("MAGICK_MEMORY_LIMIT", "256MiB")
+                .containsEntry("CUSTOM", "value");
+    }
+
+    @Test
+    void config_legacyMillisGettersAndSetters_matchDurationSemantics() {
+        GMConnectionPoolConfig legacy = new GMConnectionPoolConfig();
+        legacy.setMaxWait(0);
+        assertThat(legacy.getMaxWaitDuration().isNegative()).isTrue();
+        legacy.setMaxWait(250);
+        assertThat(legacy.getMaxWait()).isEqualTo(250);
+        legacy.setTimeBetweenEvictionRunsMillis(500);
+        assertThat(legacy.getTimeBetweenEvictionRunsMillis()).isEqualTo(500);
+        legacy.setMinEvictableIdleTimeMillis(1000);
+        assertThat(legacy.getMinEvictableIdleTimeMillis()).isEqualTo(1000);
+        legacy.setSoftMinEvictableIdleTimeMillis(2000);
+        assertThat(legacy.getSoftMinEvictableIdleTimeMillis()).isEqualTo(2000);
+    }
+
+    @Test
+    void releaseObject_unhealthyConnection_doesNotEagerlyForkReplacementWhenNoWaiters() throws Exception {
+        when(reader.readLine()).thenThrow(new IOException(READER_WRITER_PROCESS_FAILURE));
+        PooledGMConnection connection = sut.borrowObject();
+        assertThatThrownBy(() -> connection.execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);
+        sut.releaseObject(connection);
+
+        assertThat(sut.getNumActive()).isZero();
+        assertThat(sut.getNumIdle()).isZero();
+        verify(process).destroy();
+    }
+
+    @Test
+    void releaseObject_unhealthyConnection_wakesBlockedWaiterWhenMaxIdleIsZero() throws Exception {
+        GMConnectionPoolConfig zeroIdle = GMConnectionPoolConfig.builder()
+                .maxActive(1)
+                .maxIdle(0)
+                .whenExhaustedAction(WhenExhaustedAction.BLOCK)
+                .maxWait(java.time.Duration.ofSeconds(5))
+                .build();
+        try (GMConnectionPool pool = new GMConnectionPool(zeroIdle)) {
+            pool.setProcessFactoryBuilder(builder);
+            ReaderWriterProcess p1 = mock(ReaderWriterProcess.class);
+            ReaderWriterProcess p2 = mock(ReaderWriterProcess.class);
+            BufferedReader r1 = mock(BufferedReader.class);
+            BufferedReader r2 = mock(BufferedReader.class);
+            when(p1.isAlive()).thenReturn(true);
+            when(p1.getWriter()).thenReturn(writer);
+            when(p1.getReader()).thenReturn(r1);
+            when(p1.getPassSentinel()).thenReturn(Constants.GM_PASS);
+            when(p1.getFailSentinel()).thenReturn(Constants.GM_FAIL);
+            when(r1.readLine()).thenThrow(new IOException("boom"));
+            when(p2.isAlive()).thenReturn(true);
+            lenient().when(p2.getWriter()).thenReturn(writer);
+            lenient().when(p2.getReader()).thenReturn(r2);
+            lenient().when(p2.getPassSentinel()).thenReturn(Constants.GM_PASS);
+            lenient().when(p2.getFailSentinel()).thenReturn(Constants.GM_FAIL);
+            when(factory.getProcess()).thenReturn(p1, p2);
+
+            PooledGMConnection c1 = pool.borrowObject();
+            java.util.concurrent.CompletableFuture<PooledGMConnection> waiter =
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                        try {
+                            return pool.borrowObject();
+                        } catch (GMServiceException e) {
+                            throw new RuntimeException(e);
+                        }
+                    });
+            Thread.sleep(50);
+            assertThatThrownBy(() -> c1.execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);
+            pool.releaseObject(c1);
+
+            PooledGMConnection c2 = waiter.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(c2).isNotSameAs(c1);
+            pool.releaseObject(c2);
+        }
+    }
+
+    @Test
+    void preparePoolSafely_throwsWhenClosed_andWrapsIOException() throws Exception {
+        when(factory.getVersion()).thenThrow(new IOException("gm missing"));
+        assertThatThrownBy(() -> sut.getGraphicsMagickVersion())
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("gm missing");
+        assertThatThrownBy(() -> sut.preparePoolSafely())
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("gm missing");
+
+        sut.close();
+        assertThatThrownBy(() -> sut.preparePoolSafely())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("not open");
+    }
+
+    @Test
+    void borrowObject_unwrapsGMServiceExceptionOnDeadNewProcess() throws Exception {
+        when(process.isAlive()).thenReturn(false);
+        assertThatThrownBy(() -> sut.borrowObject())
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("alive");
+    }
+
+    @Test
+    void borrowObject_failsImmediatelyWhenExhaustedAndActionIsFail() throws Exception {
+        GMConnectionPoolConfig failCfg = GMConnectionPoolConfig.builder()
+                .maxActive(1)
+                .whenExhaustedAction(WhenExhaustedAction.FAIL)
+                .build();
+        try (GMConnectionPool pool = new GMConnectionPool(failCfg)) {
+            pool.setProcessFactoryBuilder(builder);
+            PooledGMConnection c = pool.borrowObject();
+            assertThatThrownBy(pool::borrowObject).isInstanceOf(java.util.NoSuchElementException.class);
+            pool.releaseObject(c);
+        }
+    }
+
+    @Test
+    void poolStats_rejectsNullMeanBorrowWaitDuration() {
+        assertThatThrownBy(() -> new PoolStats(0, 0, 0, 0, 0, 0, 0, null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void close_destroysAllProcesses() throws Exception {
         int processCount = 3;
         PooledGMConnection[] pooled = new PooledGMConnection[processCount];

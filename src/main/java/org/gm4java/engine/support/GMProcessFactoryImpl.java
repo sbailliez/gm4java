@@ -18,9 +18,12 @@ package org.gm4java.engine.support;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -51,6 +54,12 @@ class GMProcessFactoryImpl implements GMProcessFactory {
     private static final String FAIL_PREFIX = "__GM4JAVA_NG_";
     private static final String SENTINEL_SUFFIX = "__";
 
+    private static final int MAX_VERSION_SCAN_LINES = 20;
+    private static final Duration DEFAULT_VERSION_TIMEOUT = Duration.ofSeconds(10);
+    private static final int STATE_RUNNING = 0;
+    private static final int STATE_COMPLETED = 1;
+    private static final int STATE_TIMED_OUT = 2;
+
     private static final Pattern VERSION_LINE_PATTERN = Pattern.compile("^GraphicsMagick\\s+(\\S+)");
     private static final GMVersion VERSION_1_3_22 = new GMVersion(1, 3, 22);
 
@@ -60,25 +69,31 @@ class GMProcessFactoryImpl implements GMProcessFactory {
     private final ReaderWriterProcess.Factory factory;
     private final String gmPath;
     private final Map<String, String> environment;
+    private final Duration versionTimeout;
     private volatile @Nullable DetectedFeatures features;
 
     GMProcessFactoryImpl(ReaderWriterProcess.Factory factory, String gmPath) {
-        this(factory, gmPath, Map.of());
+        this(factory, gmPath, Map.of(), DEFAULT_VERSION_TIMEOUT);
     }
 
     GMProcessFactoryImpl(ReaderWriterProcess.Factory factory, String gmPath, Map<String, String> environment) {
+        this(factory, gmPath, environment, DEFAULT_VERSION_TIMEOUT);
+    }
+
+    GMProcessFactoryImpl(
+            ReaderWriterProcess.Factory factory,
+            String gmPath,
+            Map<String, String> environment,
+            Duration versionTimeout) {
         this.factory = Objects.requireNonNull(factory, "factory");
         this.gmPath = Objects.requireNonNull(gmPath, "gmPath");
         this.environment = Map.copyOf(Objects.requireNonNull(environment, "environment"));
+        this.versionTimeout = Objects.requireNonNull(versionTimeout, "versionTimeout");
     }
 
     @Override
-    public GMVersion getVersion() {
-        try {
-            return ensureFeatures().version();
-        } catch (IOException e) {
-            throw new RuntimeException(e.getMessage(), e);
-        }
+    public GMVersion getVersion() throws IOException {
+        return ensureFeatures().version();
     }
 
     @Override
@@ -122,14 +137,6 @@ class GMProcessFactoryImpl implements GMProcessFactory {
         };
     }
 
-    static String[] getGMCommand(String gmPath) {
-        return buildGMCommand(gmPath, false, Constants.GM_PASS, Constants.GM_FAIL);
-    }
-
-    static String[] getGMCommandSafeMode(String gmPath) {
-        return buildGMCommand(gmPath, true, Constants.GM_PASS, Constants.GM_FAIL);
-    }
-
     private DetectedFeatures ensureFeatures() throws IOException {
         DetectedFeatures current = features;
         if (current != null) {
@@ -142,33 +149,64 @@ class GMProcessFactoryImpl implements GMProcessFactory {
             }
             ReaderWriterProcess proc = factory.getProcess(
                     environment, Constants.GM_PASS, Constants.GM_FAIL, gmPath, "version");
-            // Assuming version output begins with:
+            AtomicInteger state = new AtomicInteger(STATE_RUNNING);
+            ScheduledFuture<?> timeoutTask = BasicGMConnection.scheduleDestroy(versionTimeout, () -> {
+                if (state.compareAndSet(STATE_RUNNING, STATE_TIMED_OUT)) {
+                    Thread.ofVirtual().name("gm4java-version-destroy").start(proc::destroy);
+                }
+            });
+            // Version output typically begins with:
             // GraphicsMagick 1.3.49 2026-10-08 Q16 http://www.GraphicsMagick.org/
             try {
-                String firstLine = proc.getReader().readLine();
-                if (firstLine == null || firstLine.isBlank()) {
-                    throw new IOException(String.format(
-                            "Could not detect your GraphicsMagick version, is '%s' in PATH?", gmPath));
-                }
-                Matcher matcher = VERSION_LINE_PATTERN.matcher(firstLine.trim());
-                if (!matcher.find()) {
-                    throw new IOException(String.format(
-                            "Unexpected output from '%s version': %s", gmPath, firstLine));
-                }
-                GMVersion version;
-                try {
-                    version = GMVersion.parse(matcher.group(1));
-                } catch (IllegalArgumentException e) {
-                    throw new IOException(String.format(
-                            "Could not parse GraphicsMagick version from '%s version': %s", gmPath, firstLine), e);
+                GMVersion version = readVersion(proc);
+                if (!state.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
+                    throw new IOException("Timed out detecting GraphicsMagick version for '" + gmPath + "'");
                 }
                 boolean safeMode = version.compareTo(VERSION_1_3_22) < 0;
                 current = new DetectedFeatures(version, safeMode);
                 features = current;
                 return current;
+            } catch (IOException e) {
+                if (!state.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
+                    throw new IOException("Timed out detecting GraphicsMagick version for '" + gmPath + "'", e);
+                }
+                throw e;
             } finally {
+                timeoutTask.cancel(false);
                 proc.destroy();
             }
         }
+    }
+
+    private GMVersion readVersion(ReaderWriterProcess proc) throws IOException {
+        String firstNonBlank = null;
+        for (int i = 0; i < MAX_VERSION_SCAN_LINES; i++) {
+            String line = proc.getReader().readLine();
+            if (line == null) {
+                break;
+            }
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (firstNonBlank == null) {
+                firstNonBlank = trimmed;
+            }
+            Matcher matcher = VERSION_LINE_PATTERN.matcher(trimmed);
+            if (matcher.find()) {
+                try {
+                    return GMVersion.parse(matcher.group(1));
+                } catch (IllegalArgumentException e) {
+                    throw new IOException(String.format(
+                            "Could not parse GraphicsMagick version from '%s version': %s", gmPath, trimmed), e);
+                }
+            }
+        }
+        if (firstNonBlank == null) {
+            throw new IOException(String.format(
+                    "Could not detect your GraphicsMagick version, is '%s' in PATH?", gmPath));
+        }
+        throw new IOException(String.format(
+                "Unexpected output from '%s version': %s", gmPath, firstNonBlank));
     }
 }

@@ -17,8 +17,10 @@ package org.gm4java.engine.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -73,14 +75,14 @@ public abstract class AbstractGMConnectionTest {
     @Test
     void execute_chokes_whenErrorSendingCommandToProcess() throws Exception {
         when(process.getWriter()).thenReturn(mockWriter);
-        doThrow(new IOException("write failed")).when(mockWriter).write(GM_COMMAND);
+        doThrow(new IOException("write failed")).when(mockWriter).write(anyString());
         assertThatThrownBy(() -> sut().execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);
     }
 
     @Test
     void executeByList_chokes_whenErrorSendingCommandToProcess() throws Exception {
         when(process.getWriter()).thenReturn(mockWriter);
-        lenient().doThrow(new IOException("write failed")).when(mockWriter).write(GM_COMMAND);
+        doThrow(new IOException("write failed")).when(mockWriter).write(anyString());
         assertThatThrownBy(() -> sut().execute(List.of(GM_COMMAND))).isInstanceOf(GMServiceException.class);
     }
 
@@ -298,5 +300,6 @@ public abstract class AbstractGMConnectionTest {
     void close_canBeCalledMultipleTimes() throws Exception {
         sut().close();
         sut().close();
+        verify(process, times(1)).destroy();
     }
 }

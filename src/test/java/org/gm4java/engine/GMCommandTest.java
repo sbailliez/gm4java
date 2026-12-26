@@ -89,6 +89,14 @@ class GMCommandTest {
         assertThatThrownBy(() -> GMCommand.convert().inputFrame(new File("a.gif"), -1))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> GMCommand.convert().limitThreads(0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().quality(-0.1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().quality(100.1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().quality(Double.NaN)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().quality(Double.POSITIVE_INFINITY))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().flag("   ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().option("   ", "v")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GMCommand.convert().resize("   ")).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

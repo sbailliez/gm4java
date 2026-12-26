@@ -28,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 
 /**
@@ -41,11 +42,11 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
 
     private volatile GMProcessFactory.Builder builder;
     private volatile GMProcessFactory gmFactory;
-    private volatile Map<String, String> environment;
+    private final Map<String, String> environment;
+    private final Duration commandTimeout;
+    private final Duration maxConnectionLifetime;
+    private final int maxOutputChars;
     private volatile int evictAfterNumberOfUse;
-    private volatile Duration commandTimeout;
-    private volatile Duration maxConnectionLifetime;
-    private volatile int maxOutputChars;
 
     /**
      * Construct a new instance of {@linkplain GMConnectionPool}.
@@ -54,12 +55,11 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
      *            the pool configuration
      */
     GMConnectionPool(GMConnectionPoolConfig config) {
-        this(new Factory(), config);
+        this(new Factory(), Objects.requireNonNull(config, "config"));
     }
 
     private GMConnectionPool(Factory factory, GMConnectionPoolConfig config) {
-        super(factory, toPool2Config(config));
-        factory.pool = this;
+        super(factory, withoutEvictor(config.toPool2Config()));
         this.evictAfterNumberOfUse = config.getEvictAfterNumberOfUse();
         this.commandTimeout = config.getCommandTimeout();
         this.maxConnectionLifetime = config.getMaxConnectionLifetime();
@@ -67,11 +67,15 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
         this.environment = config.getEnvironment();
         this.builder = GMProcessFactoryImpl.BUILDER;
         this.gmFactory = builder.buildFactory(config.getGMPath(), environment);
+        factory.pool = this;
+        // Start the background evictor only after all fields are fully initialized (avoids premature this-escape).
+        setDurationBetweenEvictionRuns(config.getTimeBetweenEvictionRuns());
     }
 
-    private static GenericObjectPoolConfig<PooledGMConnection> toPool2Config(GMConnectionPoolConfig config) {
-        Objects.requireNonNull(config, "config");
-        return config.toPool2Config();
+    private static GenericObjectPoolConfig<PooledGMConnection> withoutEvictor(
+            GenericObjectPoolConfig<PooledGMConnection> poolConfig) {
+        poolConfig.setTimeBetweenEvictionRuns(Duration.ofMillis(-1));
+        return poolConfig;
     }
 
     /**
@@ -83,7 +87,14 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
     public PooledGMConnection borrowObject() throws GMServiceException {
         try {
             return super.borrowObject();
-        } catch (GMServiceException | RuntimeException e) {
+        } catch (GMServiceException e) {
+            throw e;
+        } catch (NoSuchElementException e) {
+            if (e.getCause() instanceof GMServiceException gmse) {
+                throw gmse;
+            }
+            throw e;
+        } catch (RuntimeException e) {
             throw e;
         } catch (Exception e) {
             throw new GMServiceException(e.getMessage(), e);
@@ -91,21 +102,16 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
     }
 
     /**
-     * Releases a borrowed connection back to the pool, invalidating it if it is unhealthy so that callers do not have
-     * their original exception masked by passivation checks.
+     * Returns a borrowed connection back to the pool.
+     * <p>
+     * Commons Pool 2's {@link #returnObject(Object)} safely handles passivation/validation failures on unhealthy
+     * connections without masking the caller's exception, destroys the unhealthy connection, avoids eagerly forking
+     * idle replacements when no threads are waiting, and still wakes blocked waiters even when {@code maxIdle == 0}.
      *
      * @param connection
      *            the connection to release
      */
     void releaseObject(PooledGMConnection connection) {
-        if (!connection.isHealthy()) {
-            try {
-                super.invalidateObject(connection);
-            } catch (Exception e) {
-                LOGGER.debug("Failed to invalidate unhealthy GMConnection: {}", e.getMessage(), e);
-            }
-            return;
-        }
         try {
             super.returnObject(connection);
         } catch (Exception e) {
@@ -114,13 +120,17 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
     }
 
     void preparePoolSafely() throws GMServiceException {
+        if (isClosed()) {
+            throw new IllegalStateException("Pool not open");
+        }
         try {
             gmFactory.getVersion();
             super.preparePool();
+        } catch (GMServiceException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new GMServiceException(e.getMessage(), e);
         } catch (RuntimeException e) {
-            if (e.getCause() instanceof IOException io) {
-                throw new GMServiceException(io.getMessage(), io);
-            }
             throw e;
         } catch (Exception e) {
             throw new GMServiceException(e.getMessage(), e);
@@ -130,11 +140,8 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
     GMVersion getGraphicsMagickVersion() throws GMServiceException {
         try {
             return gmFactory.getVersion();
-        } catch (RuntimeException e) {
-            if (e.getCause() instanceof IOException io) {
-                throw new GMServiceException(io.getMessage(), io);
-            }
-            throw e;
+        } catch (IOException e) {
+            throw new GMServiceException(e.getMessage(), e);
         }
     }
 
@@ -195,31 +202,12 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
         return commandTimeout;
     }
 
-    void setCommandTimeout(Duration commandTimeout) {
-        this.commandTimeout = Objects.requireNonNull(commandTimeout, "commandTimeout");
-    }
-
     Duration getMaxConnectionLifetime() {
         return maxConnectionLifetime;
     }
 
-    void setMaxConnectionLifetime(Duration maxConnectionLifetime) {
-        this.maxConnectionLifetime = Objects.requireNonNull(maxConnectionLifetime, "maxConnectionLifetime");
-    }
-
     int getMaxOutputChars() {
         return maxOutputChars;
-    }
-
-    void setMaxOutputChars(int maxOutputChars) {
-        if (maxOutputChars < 0) {
-            throw new IllegalArgumentException("maxOutputChars must not be negative");
-        }
-        this.maxOutputChars = maxOutputChars;
-    }
-
-    Map<String, String> getEnvironment() {
-        return environment;
     }
 
     void setProcessFactoryBuilder(GMProcessFactory.Builder builder) {
@@ -237,7 +225,7 @@ class GMConnectionPool extends GenericObjectPool<PooledGMConnection> {
 
     private static final class Factory extends BasePooledObjectFactory<PooledGMConnection> {
 
-        private @Nullable GMConnectionPool pool;
+        private volatile @Nullable GMConnectionPool pool;
 
         @Override
         public PooledGMConnection create() throws GMServiceException {

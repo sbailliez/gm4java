@@ -16,6 +16,7 @@
 package org.gm4java.engine.support;
 
 import java.time.Duration;
+import java.util.Objects;
 
 /**
  * Snapshot of operational metrics for a {@link PooledGMService} connection pool.
@@ -46,4 +47,11 @@ public record PoolStats(
         long returnedCount,
         long destroyedCount,
         Duration meanBorrowWaitDuration) {
+
+    /**
+     * Validates non-null {@code meanBorrowWaitDuration}.
+     */
+    public PoolStats {
+        Objects.requireNonNull(meanBorrowWaitDuration, "meanBorrowWaitDuration");
+    }
 }

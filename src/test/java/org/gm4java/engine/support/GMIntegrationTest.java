@@ -159,8 +159,13 @@ class GMIntegrationTest {
                     .isInstanceOf(GMException.class);
             assertThatThrownBy(() -> service.execute("identify", missing.toString()))
                     .isInstanceOf(IOException.class);
+            // Oversized command containing newline must be rejected before writing (prevents gm batch injection/desync)
+            String oversizedWithNewline = "x".repeat(4100) + "\nidentify -format INJECTED " + input;
+            assertThatThrownBy(() -> service.execute("convert", oversizedWithNewline))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("4096");
 
-            // Connection remains healthy after GM/IO errors
+            // Connection remains healthy after GM/IO/validation errors
             String ok = service.execute("identify", "-ping", "-format", "%m", input.toString());
             assertThat(ok).isEqualTo("PNG");
         }

@@ -130,6 +130,32 @@ class PooledGMConnectionTest extends AbstractGMConnectionTest {
     }
 
     @Test
+    void ensureHealthy_handlesForeverMaxConnectionLifetimeWithoutOverflow() throws Exception {
+        when(pool.getMaxConnectionLifetime()).thenReturn(java.time.temporal.ChronoUnit.FOREVER.getDuration());
+        assertThat(sut.isHealthy()).isTrue();
+        sut.ensureHealthy();
+    }
+
+    @Test
+    void execute_nullArgumentElement_doesNotPoisonHealthyConnection() throws Exception {
+        when(pool.getEvictAfterNumberOfUse()).thenReturn(1);
+        when(reader.readLine()).thenReturn("OK");
+
+        assertThatThrownBy(() -> sut.execute(GM_COMMAND, "ok", null))
+                .isInstanceOf(NullPointerException.class);
+        assertThat(sut.isHealthy()).isTrue();
+        sut.execute(GM_COMMAND);
+        sut.ensureHealthy();
+    }
+
+    @Test
+    void execute_failsFast_whenConnectionAlreadyPoisoned() throws Exception {
+        when(reader.readLine()).thenThrow(new IOException("broken pipe"));
+        assertThatThrownBy(() -> sut.execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);
+        assertThatThrownBy(() -> sut.execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);
+    }
+
+    @Test
     void ensureHealthy_chokes_whenServiceExceptionWasThrown() throws Exception {
         when(reader.readLine()).thenThrow(new IOException("boom"));
         assertThatThrownBy(() -> sut.execute(GM_COMMAND)).isInstanceOf(GMServiceException.class);

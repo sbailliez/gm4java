@@ -72,6 +72,29 @@ public class GMConnectionPoolConfig {
         config.setJmxEnabled(false);
     }
 
+    private GMConnectionPoolConfig(GMConnectionPoolConfig source) {
+        this.config.setMaxTotal(source.config.getMaxTotal());
+        this.config.setMaxIdle(source.config.getMaxIdle());
+        this.config.setMinIdle(source.config.getMinIdle());
+        this.config.setMaxWait(source.config.getMaxWaitDuration());
+        this.config.setTestOnBorrow(source.config.getTestOnBorrow());
+        this.config.setTestOnReturn(source.config.getTestOnReturn());
+        this.config.setTestWhileIdle(source.config.getTestWhileIdle());
+        this.config.setTimeBetweenEvictionRuns(source.config.getDurationBetweenEvictionRuns());
+        this.config.setNumTestsPerEvictionRun(source.config.getNumTestsPerEvictionRun());
+        this.config.setMinEvictableIdleDuration(source.config.getMinEvictableIdleDuration());
+        this.config.setSoftMinEvictableIdleDuration(source.config.getSoftMinEvictableIdleDuration());
+        this.config.setLifo(source.config.getLifo());
+        this.config.setJmxEnabled(source.config.getJmxEnabled());
+        this.whenExhaustedAction = source.whenExhaustedAction;
+        this.gmPath = source.gmPath;
+        this.evictAfterNumberOfUse = source.evictAfterNumberOfUse;
+        this.commandTimeout = source.commandTimeout;
+        this.maxConnectionLifetime = source.maxConnectionLifetime;
+        this.maxOutputChars = source.maxOutputChars;
+        this.environment.putAll(source.environment);
+    }
+
     /**
      * Returns a new fluent builder for {@link GMConnectionPoolConfig}.
      *
@@ -148,8 +171,9 @@ public class GMConnectionPoolConfig {
      * Sets the maximum amount of time (in milliseconds) the {@link PooledGMService#getConnection()} method should block
      * before throwing an exception when the pool is exhausted and the {@link #setWhenExhaustedAction "when exhausted"
      * action} is {@link WhenExhaustedAction#BLOCK}.
-     *
-     * When less than or equal to 0, the {@link PooledGMService#getConnection()} method may block indefinitely.
+     * <p>
+     * When less than or equal to 0, the {@link PooledGMService#getConnection()} method blocks indefinitely (matching
+     * Commons Pool 1 semantics).
      *
      * @param maxWait
      *            maximum number of milliseconds to block when getting an {@link GMConnection}.
@@ -157,7 +181,7 @@ public class GMConnectionPoolConfig {
      * @see #setMaxWaitDuration
      */
     public void setMaxWait(long maxWait) {
-        config.setMaxWait(Duration.ofMillis(maxWait));
+        config.setMaxWait(maxWait <= 0 ? Duration.ofMillis(-1) : Duration.ofMillis(maxWait));
     }
 
     /**
@@ -172,6 +196,9 @@ public class GMConnectionPoolConfig {
 
     /**
      * Sets the maximum duration to block when the pool is exhausted.
+     * <p>
+     * Negative durations block indefinitely; {@link Duration#ZERO} fails immediately when no idle connection is
+     * available.
      *
      * @param maxWaitDuration
      *            maximum wait duration
@@ -838,8 +865,16 @@ public class GMConnectionPoolConfig {
             return this;
         }
 
+        /**
+         * Merges the given environment variables into the builder without clearing previously set limits.
+         *
+         * @param environment
+         *            environment variables to merge
+         * @return this builder
+         */
         public Builder environment(Map<String, String> environment) {
-            target.setEnvironment(environment);
+            Objects.requireNonNull(environment, "environment");
+            environment.forEach(target::putEnvironment);
             return this;
         }
 
@@ -889,28 +924,7 @@ public class GMConnectionPoolConfig {
          * @return the built configuration
          */
         public GMConnectionPoolConfig build() {
-            GMConnectionPoolConfig copy = new GMConnectionPoolConfig();
-            copy.setMaxActive(target.getMaxActive());
-            copy.setMaxIdle(target.getMaxIdle());
-            copy.setMinIdle(target.getMinIdle());
-            copy.setWhenExhaustedAction(target.getWhenExhaustedAction());
-            copy.setMaxWaitDuration(target.getMaxWaitDuration());
-            copy.setTestOnGet(target.getTestOnGet());
-            copy.setTestOnReturn(target.getTestOnReturn());
-            copy.setTestWhileIdle(target.getTestWhileIdle());
-            copy.setTimeBetweenEvictionRuns(target.getTimeBetweenEvictionRuns());
-            copy.setNumTestsPerEvictionRun(target.getNumTestsPerEvictionRun());
-            copy.setMinEvictableIdleDuration(target.getMinEvictableIdleDuration());
-            copy.setSoftMinEvictableIdleDuration(target.getSoftMinEvictableIdleDuration());
-            copy.setLifo(target.isLifo());
-            copy.setJmxEnabled(target.isJmxEnabled());
-            copy.setGMPath(target.getGMPath());
-            copy.setEvictAfterNumberOfUse(target.getEvictAfterNumberOfUse());
-            copy.setCommandTimeout(target.getCommandTimeout());
-            copy.setMaxConnectionLifetime(target.getMaxConnectionLifetime());
-            copy.setMaxOutputChars(target.getMaxOutputChars());
-            copy.setEnvironment(target.getEnvironment());
-            return copy;
+            return new GMConnectionPoolConfig(target);
         }
     }
 }

@@ -25,9 +25,14 @@ import org.gm4java.engine.GMConnection;
 import org.gm4java.engine.GMServiceException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.StringReader;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -61,6 +66,48 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
     }
 
     @Test
+    void constructor_acceptsNullAndNegativeTimeout() throws Exception {
+        BasicGMConnection nullTimeout = new BasicGMConnection(process, null, 0);
+        BasicGMConnection negTimeout = new BasicGMConnection(process, Duration.ofSeconds(-1), 0);
+        when(reader.readLine()).thenReturn("ok-line", "OK");
+
+        assertThat(nullTimeout.execute("ping")).isEqualTo("ok-line");
+        when(reader.readLine()).thenReturn("ok-line-2", "OK");
+        assertThat(negTimeout.execute("ping")).isEqualTo("ok-line-2");
+    }
+
+    @Test
+    void isAlive_returnsFalseAfterClose() {
+        assertThat(sut.isAlive()).isTrue();
+        sut.close();
+        assertThat(sut.isAlive()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "", "   ", "# comment", "ping\nversion", "ping\rversion" })
+    void execute_rejectsDangerousOrBlankRawCommand_withoutWriting(String badCommand) {
+        assertThatThrownBy(() -> sut.execute(badCommand))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(writer.toString()).isEmpty();
+    }
+
+    @Test
+    void executeByList_rejectsBlankFirstElement_withoutWriting() {
+        assertThatThrownBy(() -> sut.execute(List.of("   ", "arg")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(writer.toString()).isEmpty();
+    }
+
+    @Test
+    void execute_rejectsCommandExceeding4096Chars_withoutWriting() {
+        String hugeArg = "a".repeat(BasicGMConnection.MAX_BATCH_COMMAND_LENGTH) + "\nidentify";
+        assertThatThrownBy(() -> sut.execute("convert", hugeArg))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("4096");
+        assertThat(writer.toString()).isEmpty();
+    }
+
+    @Test
     void execute_usesCustomSentinels_soOutputContainingOkAndNgIsPreserved() throws Exception {
         when(process.getPassSentinel()).thenReturn("__PASS_TOKEN__");
         when(process.getFailSentinel()).thenReturn("__FAIL_TOKEN__");
@@ -72,14 +119,54 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
     }
 
     @Test
-    void execute_enforcesMaxOutputChars_andClosesConnection() throws Exception {
+    void execute_enforcesMaxOutputChars_forMultiLineOutput() throws Exception {
         BasicGMConnection bounded = new BasicGMConnection(process, Duration.ZERO, 10);
-        when(reader.readLine()).thenReturn("123456", "789012", "OK");
+        when(process.getReader()).thenReturn(new BufferedReader(new StringReader("123456\n789012\nOK\n")));
 
         assertThatThrownBy(() -> bounded.execute("identify"))
                 .isInstanceOf(GMServiceException.class)
                 .hasMessageContaining("maximum allowed size");
         verify(process).destroy();
+    }
+
+    @Test
+    void execute_enforcesMaxOutputChars_forSingleNewlineFreeLine() throws Exception {
+        BasicGMConnection bounded = new BasicGMConnection(process, Duration.ZERO, 10);
+        when(process.getReader()).thenReturn(new BufferedReader(new StringReader("123456789012345")));
+
+        assertThatThrownBy(() -> bounded.execute("identify"))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("maximum allowed size");
+        verify(process).destroy();
+    }
+
+    @Test
+    void execute_allowsOutputExactlyMatchingMaxOutputChars_andHandlesCrLf() throws Exception {
+        BasicGMConnection bounded = new BasicGMConnection(process, Duration.ZERO, 10);
+        when(process.getReader()).thenReturn(new BufferedReader(new StringReader("1234567890\r\nOK\r\n")));
+
+        assertThat(bounded.execute("identify")).isEqualTo("1234567890");
+    }
+
+    @Test
+    void execute_allowsHugeTimeoutWithoutOverflow() throws Exception {
+        BasicGMConnection hugeTimeout = new BasicGMConnection(process, Duration.ofDays(200_000));
+        when(reader.readLine()).thenReturn("done", "OK");
+
+        assertThat(hugeTimeout.execute("ping")).isEqualTo("done");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "err [No such file].\nextra",
+            "err [No such file].\r\nextra",
+            "Unable to access file",
+            "Unable to read image",
+            "Unable to write image"
+    })
+    void execute_classifiesAllIOErrorVariantsAsIOException(String message) throws Exception {
+        when(reader.readLine()).thenReturn(message, "NG");
+        assertThatThrownBy(() -> sut.execute("identify")).isInstanceOf(IOException.class);
     }
 
     @Test
@@ -91,9 +178,9 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
             return null;
         }).when(process).destroy();
         when(reader.readLine()).thenAnswer(invocation -> {
-            if (!destroyed.await(2, TimeUnit.SECONDS)) {
-                throw new AssertionError("Process was not destroyed by timeout");
-            }
+            assertThat(destroyed.await(2, TimeUnit.SECONDS))
+                    .as("Process was not destroyed by timeout")
+                    .isTrue();
             throw new IOException("Stream closed");
         });
 
@@ -101,6 +188,7 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
                 .isInstanceOf(GMServiceException.class)
                 .hasMessageContaining("timed out");
         verify(process).destroy();
+        assertThat(timed.isAlive()).isFalse();
     }
 
     @Test
@@ -112,7 +200,9 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
             return null;
         }).when(process).destroy();
         when(reader.readLine()).thenAnswer(invocation -> {
-            destroyed.await(2, TimeUnit.SECONDS);
+            assertThat(destroyed.await(2, TimeUnit.SECONDS))
+                    .as("Process was not destroyed by timeout")
+                    .isTrue();
             return null;
         });
 
@@ -120,6 +210,21 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
                 .isInstanceOf(GMServiceException.class)
                 .hasMessageContaining("timed out");
         verify(process).destroy();
+    }
+
+    @Test
+    void execute_realProcessTimeout_doesNotDeadlockOnBufferedReaderLock() throws Exception {
+        ReaderWriterProcess sleeping = new ReaderWriterProcessImpl("sleep", "5");
+        BasicGMConnection timed = new BasicGMConnection(sleeping, Duration.ofMillis(100));
+        long startNanos = System.nanoTime();
+
+        assertThatThrownBy(() -> timed.execute("ping"))
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("timed out");
+
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        assertThat(elapsedMillis).isLessThan(2000L);
+        assertThat(sleeping.isAlive()).isFalse();
     }
 
     @Override

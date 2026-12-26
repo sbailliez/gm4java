@@ -22,13 +22,16 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -40,6 +43,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 /**
  * Test cases for {@link ReaderWriterProcessImpl}.
@@ -76,6 +80,16 @@ class ReaderWriterProcessImplTest {
     @Test
     void constructor_rejectsEmptyCommand() {
         assertThatThrownBy(ReaderWriterProcessImpl::new).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void constructor_rejectsNullSentinels_beforeStartingProcess() {
+        assertThatThrownBy(() -> new ReaderWriterProcessImpl(Map.of(), null, "NG", "nonexistent-binary-xyz"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("passSentinel");
+        assertThatThrownBy(() -> new ReaderWriterProcessImpl(Map.of(), "OK", null, "nonexistent-binary-xyz"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("failSentinel");
     }
 
     @Test
@@ -125,12 +139,21 @@ class ReaderWriterProcessImplTest {
     }
 
     @Test
-    void destroy_destroysProcessAndClosesStreams() throws Exception {
+    void destroy_terminatesProcessBeforeClosingStreams() throws Exception {
         sut().destroy();
 
-        verify(process).destroy();
-        verify(inputStream, atLeastOnce()).close();
-        verify(outputStream, atLeastOnce()).close();
+        InOrder order = inOrder(process, outputStream, inputStream);
+        order.verify(process).destroy();
+        order.verify(outputStream).close();
+        order.verify(inputStream).close();
+    }
+
+    @Test
+    void destroy_isIdempotent() {
+        ReaderWriterProcessImpl impl = sut();
+        impl.destroy();
+        impl.destroy();
+        verify(process, times(1)).destroy();
     }
 
     @Test
@@ -145,11 +168,17 @@ class ReaderWriterProcessImplTest {
     }
 
     @Test
-    void destroy_destroys_onStreamError() throws Exception {
-        doThrow(new AssertionError("fatal close")).when(outputStream).close();
+    void destroy_restoresInterruptFlagAndForciblyDestroys_onInterruptedException() throws Exception {
+        when(process.isAlive()).thenReturn(true);
+        when(process.waitFor(any(Long.class), any())).thenThrow(new InterruptedException("stop"));
 
-        assertThatThrownBy(() -> sut().destroy()).isInstanceOf(AssertionError.class);
-        verify(process).destroy();
+        try {
+            sut().destroy();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            verify(process).destroyForcibly();
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test

@@ -83,11 +83,28 @@ class GMProcessFactoryImplTest {
     }
 
     @Test
+    void getVersion_skipsLeadingWarningLinesBeforeBanner() throws Exception {
+        when(process.getReader()).thenReturn(new BufferedReader(new StringReader(
+                "OMP: Warning #1: sample warning\n\n" + fakeGMOutput())));
+
+        assertThat(sut.getVersion()).isEqualTo(GMVersion.parse(version));
+        verify(process).destroy();
+    }
+
+    @Test
+    void getVersion_chokes_onNonNumericVersionToken() {
+        when(process.getReader()).thenReturn(new BufferedReader(new StringReader("GraphicsMagick abcdef Q16")));
+        assertThatThrownBy(() -> sut.getVersion())
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Could not parse");
+        verify(process).destroy();
+    }
+
+    @Test
     void getVersion_chokes_onEmptyResponseFromGM() {
         when(process.getReader()).thenReturn(new BufferedReader(new StringReader("")));
         assertThatThrownBy(() -> sut.getVersion())
-                .isInstanceOf(RuntimeException.class)
-                .hasCauseInstanceOf(IOException.class);
+                .isInstanceOf(IOException.class);
         verify(process).destroy();
     }
 
@@ -95,8 +112,7 @@ class GMProcessFactoryImplTest {
     void getVersion_chokes_onMalformedVersionLine() {
         when(process.getReader()).thenReturn(new BufferedReader(new StringReader("InvalidBanner")));
         assertThatThrownBy(() -> sut.getVersion())
-                .isInstanceOf(RuntimeException.class)
-                .hasCauseInstanceOf(IOException.class);
+                .isInstanceOf(IOException.class);
         verify(process).destroy();
     }
 
@@ -104,7 +120,7 @@ class GMProcessFactoryImplTest {
     void getVersion_chokes_whenFailedToStartGMProcess() throws Exception {
         when(factory.getProcess(anyMap(), anyString(), anyString(), any(String[].class)))
                 .thenThrow(new IOException("not found"));
-        assertThatThrownBy(() -> sut.getVersion()).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> sut.getVersion()).isInstanceOf(IOException.class);
     }
 
     @Test
@@ -128,6 +144,26 @@ class GMProcessFactoryImplTest {
         assertThat(result.toString()).isEqualTo(this.version);
 
         verify(factory, times(1)).getProcess(Map.of(), Constants.GM_PASS, Constants.GM_FAIL, gmPath, "version");
+    }
+
+    @Test
+    void getVersion_timesOutAndDestroysHungVersionProcess() throws Exception {
+        sut = new GMProcessFactoryImpl(factory, gmPath, Map.of(), java.time.Duration.ofMillis(50));
+        CountDownLatch destroyed = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(inv -> {
+            destroyed.countDown();
+            return null;
+        }).when(process).destroy();
+        BufferedReader hangingReader = mock(BufferedReader.class);
+        when(hangingReader.readLine()).thenAnswer(inv -> {
+            assertThat(destroyed.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            throw new IOException("closed");
+        });
+        when(process.getReader()).thenReturn(hangingReader);
+
+        assertThatThrownBy(() -> sut.getVersion())
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Timed out");
     }
 
     @Test
@@ -206,7 +242,9 @@ class GMProcessFactoryImplTest {
         assertThat(GMVersion.parse("1.3.49")).isLessThan(GMVersion.parse("1.10.1"));
         assertThat(GMVersion.parse("1.10.1")).isLessThan(GMVersion.parse("2.0.0"));
         assertThat(GMVersion.parse("1.4")).isEqualTo(new GMVersion(1, 4, 0));
+        assertThat(GMVersion.parse("2")).isEqualTo(new GMVersion(2, 0, 0));
         assertThat(GMVersion.parse("1.3.49-beta1")).isEqualTo(new GMVersion(1, 3, 49));
+        assertThatThrownBy(() -> GMVersion.parse(null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> GMVersion.parse("not-a-version")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> GMVersion.parse("   ")).isInstanceOf(IllegalArgumentException.class);
     }

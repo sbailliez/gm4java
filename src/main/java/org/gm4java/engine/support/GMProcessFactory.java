@@ -56,7 +56,7 @@ interface GMProcessFactory {
         }
     }
 
-    GMVersion getVersion();
+    GMVersion getVersion() throws IOException;
 
     String getGMPath();
 

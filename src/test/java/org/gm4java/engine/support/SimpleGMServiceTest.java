@@ -76,7 +76,7 @@ class SimpleGMServiceTest extends AbstractGMConnectionTest {
 
         String result = sut.execute(command);
 
-        verify(mockWriter).write(command);
+        verify(mockWriter).write(command + EOL);
         assertThat(result).isEqualTo(expected);
     }
 
@@ -89,7 +89,7 @@ class SimpleGMServiceTest extends AbstractGMConnectionTest {
 
         String result = sut.execute(List.of(command));
 
-        verify(mockWriter).write(command);
+        verify(mockWriter).write(" \"" + command + '"' + EOL);
         assertThat(result).isEqualTo(expected);
     }
 
@@ -164,8 +164,20 @@ class SimpleGMServiceTest extends AbstractGMConnectionTest {
         when(factory.getVersion()).thenReturn(new GMVersion(1, 3, 49));
         assertThat(sut.getGraphicsMagickVersion()).isEqualTo("1.3.49");
 
-        when(reader.readLine()).thenReturn("OK");
+        sut.setCommandTimeout(java.time.Duration.ofSeconds(5));
+        assertThat(sut.getCommandTimeout()).isEqualTo(java.time.Duration.ofSeconds(5));
+
+        when(process.getReader()).thenReturn(new java.io.BufferedReader(new java.io.StringReader("OK\n")));
         assertThat(sut.isHealthy()).isTrue();
+
+        when(process.getReader()).thenReturn(reader);
+        when(reader.read()).thenThrow(new IOException("down"));
+        assertThat(sut.isHealthy()).isFalse();
+
+        when(factory.getVersion()).thenThrow(new IOException("missing gm"));
+        assertThatThrownBy(() -> sut.getGraphicsMagickVersion())
+                .isInstanceOf(GMServiceException.class)
+                .hasMessageContaining("missing gm");
     }
 
     @Override

@@ -84,7 +84,6 @@
             <artifactId>im4java</artifactId>
             <version>${im4java.version}</version>
             <scope>provided</scope>
-            <optional>true</optional>
         </dependency>
 
         <dependency>
@@ -241,7 +240,12 @@
                                             <limit>
                                                 <counter>LINE</counter>
                                                 <value>COVEREDRATIO</value>
-                                                <minimum>0.85</minimum>
+                                                <minimum>0.90</minimum>
+                                            </limit>
+                                            <limit>
+                                                <counter>BRANCH</counter>
+                                                <value>COVEREDRATIO</value>
+                                                <minimum>0.80</minimum>
                                             </limit>
                                         </limits>
                                     </rule>
@@ -263,7 +267,6 @@
                     </dependencies>
                     <configuration>
                         <configLocation>checkstyle-config.xml</configLocation>
-                        <suppressionsLocation>nosuppression.xml</suppressionsLocation>
                         <consoleOutput>true</consoleOutput>
                         <failsOnError>true</failsOnError>
                         <includeTestSourceDirectory>false</includeTestSourceDirectory>

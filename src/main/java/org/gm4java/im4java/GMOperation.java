@@ -26,6 +26,7 @@ import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 /**
  * This class extends the im4java version of GMOperation and provides a list of convenience methods to ease the
@@ -34,6 +35,9 @@ import java.util.Locale;
  * @author Michael Magpayo
  */
 public class GMOperation extends org.im4java.core.GMOperation {
+
+    private static final double MIN_QUALITY = 0.0;
+    private static final double MAX_QUALITY = 100.0;
 
     /** Options which modify the behavior of the 'degrees' specification for rotation-based settings. */
     public enum RotationAnnotation {
@@ -115,34 +119,39 @@ public class GMOperation extends org.im4java.core.GMOperation {
             return annotation;
         }
 
+        private static final EnumSet<GeometryAnnotation> SIZE_DIRECTION_ANNOTATIONS =
+                EnumSet.of(GeometryAnnotation.DownsizeOnly, GeometryAnnotation.UpsizeOnly);
+        private static final EnumSet<GeometryAnnotation> RESIZE_MODE_ANNOTATIONS =
+                EnumSet.of(GeometryAnnotation.FillUsingAspectRatio, GeometryAnnotation.FitUsingAspectRatio,
+                        GeometryAnnotation.ForceDimensions);
+
         /**
          * Ensure that the {@code used} annotations are a valid set of annotations.
          *
          * @param used
          *            Annotation set to scan.
+         * @return deduplicated {@link EnumSet} of validated annotations
          */
-        static void validate(final Collection<GeometryAnnotation> used) {
+        static EnumSet<GeometryAnnotation> validate(final Collection<GeometryAnnotation> used) {
             if (used.isEmpty()) {
                 throw new IllegalArgumentException("One of the following geometry annotations must be used: "
-                        + join(EnumSet.of(GeometryAnnotation.FillUsingAspectRatio,
-                                GeometryAnnotation.FitUsingAspectRatio, GeometryAnnotation.ForceDimensions), "or"));
+                        + join(RESIZE_MODE_ANNOTATIONS, "or"));
             }
 
+            final EnumSet<GeometryAnnotation> copy = EnumSet.copyOf(used);
             // '<' and '>' annotations
-            throwMutuallyExclusiveException(used, false,
-                    EnumSet.of(GeometryAnnotation.DownsizeOnly, GeometryAnnotation.UpsizeOnly));
-
+            throwMutuallyExclusiveException(copy, false, SIZE_DIRECTION_ANNOTATIONS);
             // '', '^' and '!' annotations
-            throwMutuallyExclusiveException(used, true, EnumSet.of(GeometryAnnotation.FillUsingAspectRatio,
-                    GeometryAnnotation.FitUsingAspectRatio, GeometryAnnotation.ForceDimensions));
+            throwMutuallyExclusiveException(copy, true, RESIZE_MODE_ANNOTATIONS);
+            return copy;
         }
 
         /**
          * Throws {@link IllegalArgumentException} if more than one option from {@code mutuallyExclusive} annotations
          * exist in the {@code used} set.
          */
-        private static void throwMutuallyExclusiveException(final Collection<GeometryAnnotation> used,
-                final boolean shouldHaveAtLeastOne, final Collection<GeometryAnnotation> mutuallyExclusive) {
+        private static void throwMutuallyExclusiveException(final EnumSet<GeometryAnnotation> used,
+                final boolean shouldHaveAtLeastOne, final EnumSet<GeometryAnnotation> mutuallyExclusive) {
             final EnumSet<GeometryAnnotation> matched = EnumSet.copyOf(used);
             matched.retainAll(mutuallyExclusive);
             if (matched.size() > 1) {
@@ -156,13 +165,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
         }
 
         private static String join(Collection<?> set, String andOr) {
-            if (set.isEmpty()) {
-                return "";
-            }
             Iterator<?> i = set.iterator();
-            if (set.size() == 1) {
-                return String.valueOf(i.next());
-            }
             StringBuilder buf = new StringBuilder();
             for (int n = set.size() - 2; n > 0; n--) {
                 buf.append(i.next()).append(", ");
@@ -236,6 +239,9 @@ public class GMOperation extends org.im4java.core.GMOperation {
      * @return Builder object for chained options setup.
      */
     public GMOperation rotate(final double degrees, final RotationAnnotation annotation) {
+        if (!Double.isFinite(degrees)) {
+            throw new IllegalArgumentException("Rotation degrees must be finite");
+        }
         if (annotation == null) {
             throw new IllegalArgumentException("Rotation annotation must be defined");
         }
@@ -346,15 +352,12 @@ public class GMOperation extends org.im4java.core.GMOperation {
      * @throws IOException
      *             when the source file does not exist.
      */
-    public GMOperation source(@Nullable final File file, @Nullable final Integer width,
+    public GMOperation source(final File file, @Nullable final Integer width,
             @Nullable final Integer height) throws IOException {
-        if (file != null && !file.exists()) {
-            throw new IOException("Source file '" + file + "' does not exist");
+        if (file == null) {
+            throw new IllegalArgumentException("file must be defined");
         }
-        if ((width != null) && (height != null) && (width > 0) && (height > 0)) {
-            size(width, height);
-        }
-        return addImage(file);
+        return source(file.toPath(), width, height);
     }
 
     /**
@@ -372,9 +375,12 @@ public class GMOperation extends org.im4java.core.GMOperation {
      * @throws IOException
      *             when the source file does not exist.
      */
-    public GMOperation source(@Nullable final Path path, @Nullable final Integer width,
+    public GMOperation source(final Path path, @Nullable final Integer width,
             @Nullable final Integer height) throws IOException {
-        if (path != null && !Files.exists(path)) {
+        if (path == null) {
+            throw new IllegalArgumentException("file must be defined");
+        }
+        if (!Files.exists(path)) {
             throw new IOException("Source file '" + path + "' does not exist");
         }
         if ((width != null) && (height != null) && (width > 0) && (height > 0)) {
@@ -390,7 +396,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
      *            image file to be added.
      * @return Builder object for chained options setup.
      */
-    public GMOperation addImage(@Nullable final File file) {
+    public GMOperation addImage(final File file) {
         if (file == null) {
             throw new IllegalArgumentException("file must be defined");
         }
@@ -405,7 +411,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
      *            image path to be added.
      * @return Builder object for chained options setup.
      */
-    public GMOperation addImage(@Nullable final Path path) {
+    public GMOperation addImage(final Path path) {
         if (path == null) {
             throw new IllegalArgumentException("file must be defined");
         }
@@ -421,7 +427,7 @@ public class GMOperation extends org.im4java.core.GMOperation {
      * @return Builder object for chained options setup.
      */
     public GMOperation addRawArg(String arg) {
-        getCmdArgs().add(arg);
+        getCmdArgs().add(Objects.requireNonNull(arg, "arg"));
         return this;
     }
 
@@ -429,10 +435,13 @@ public class GMOperation extends org.im4java.core.GMOperation {
      * Add option -quality to the GraphicsMagick commandline (see the documentation of GraphicsMagick for details).
      *
      * @param quality
-     *            the quality of the image from 0 - 100
+     *            the quality of the image from 0 - 100 (finite)
      * @return Builder object for chained options setup
      */
     public GMOperation quality(double quality) {
+        if (!Double.isFinite(quality) || quality < MIN_QUALITY || quality > MAX_QUALITY) {
+            throw new IllegalArgumentException("quality must be a finite number between 0 and 100");
+        }
         final List<String> args = getCmdArgs();
         args.add("-quality");
         args.add(Double.toString(quality));
@@ -446,10 +455,10 @@ public class GMOperation extends org.im4java.core.GMOperation {
         if (annotations == null) {
             throw new IllegalArgumentException("Geometry annotation(s) must be defined");
         }
-        GeometryAnnotation.validate(annotations);
+        EnumSet<GeometryAnnotation> validated = GeometryAnnotation.validate(annotations);
         StringBuilder buf = new StringBuilder();
         buf.append(width).append('x').append(height);
-        for (final GeometryAnnotation entry : annotations) {
+        for (final GeometryAnnotation entry : validated) {
             buf.append(entry.asAnnotation());
         }
         return buf.toString();

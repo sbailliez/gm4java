@@ -27,11 +27,10 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * An implementation of {@link GMConnection} that serves as base of other implementations, and also used by
@@ -40,10 +39,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @author Kenneth Xu
  */
 class BasicGMConnection implements GMConnection {
+    static final int MAX_BATCH_COMMAND_LENGTH = 4096;
+
     private static final int NORMAL_BUFFER_SIZE = 4096;
     private static final String EOL = System.lineSeparator();
     private static final int EOL_SIZE = EOL.length();
     private static final char QUOTE = '"';
+    private static final Duration MAX_NANOS_DURATION = Duration.ofNanos(Long.MAX_VALUE);
+
+    private static final int STATE_RUNNING = 0;
+    private static final int STATE_COMPLETED = 1;
+    private static final int STATE_TIMED_OUT = 2;
 
     private @Nullable ReaderWriterProcess process;
     private final Duration commandTimeout;
@@ -72,7 +78,9 @@ class BasicGMConnection implements GMConnection {
     public final String execute(String command, String @Nullable ... arguments)
             throws IOException, GMException, GMServiceException {
         Objects.requireNonNull(command, "Argument 'command' must not be null");
+        validateRawCommand(command);
         List<String> argList = arguments == null || arguments.length == 0 ? List.of() : Arrays.asList(arguments);
+        validateArguments(argList);
         return execute(command, argList);
     }
 
@@ -81,6 +89,10 @@ class BasicGMConnection implements GMConnection {
         Objects.requireNonNull(command, "Argument 'command' must not be null");
         if (command.isEmpty()) {
             throw new IllegalArgumentException("Argument 'command' must not be empty");
+        }
+        validateArguments(command);
+        if (command.getFirst().isBlank()) {
+            throw new IllegalArgumentException("Argument 'command' must not be blank");
         }
         return execute(null, command);
     }
@@ -106,15 +118,25 @@ class BasicGMConnection implements GMConnection {
         if (current == null) {
             throw new GMServiceException("GMConnection is already closed.");
         }
-        validateArguments(arguments);
+        String formattedLine = formatCommandLine(command, arguments);
 
-        AtomicBoolean timedOut = new AtomicBoolean();
-        ScheduledFuture<?> timeoutTask = scheduleTimeout(current, timedOut);
+        AtomicInteger timeoutState = null;
+        ScheduledFuture<?> timeoutTask = null;
+        if (!commandTimeout.isZero() && !commandTimeout.isNegative()) {
+            timeoutState = new AtomicInteger(STATE_RUNNING);
+            timeoutTask = scheduleTimeout(current, timeoutState);
+        }
         try {
-            sendCommand(current, command, arguments);
-            return readResult(current, timedOut);
-        } catch (GMServiceException e) {
-            if (timedOut.get()) {
+            sendCommandLine(current, formattedLine);
+            String result = readResult(current);
+            if (timeoutState != null && !timeoutState.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
+                process = null;
+                throw timeoutException(null);
+            }
+            return result;
+        } catch (GMServiceException | IOException | GMException e) {
+            if (timeoutState != null && !timeoutState.compareAndSet(STATE_RUNNING, STATE_COMPLETED)) {
+                process = null;
                 throw timeoutException(e);
             }
             throw e;
@@ -122,6 +144,18 @@ class BasicGMConnection implements GMConnection {
             if (timeoutTask != null) {
                 timeoutTask.cancel(false);
             }
+        }
+    }
+
+    private static void validateRawCommand(String command) {
+        if (command.isBlank()) {
+            throw new IllegalArgumentException("Argument 'command' must not be blank");
+        }
+        if (command.indexOf('\n') >= 0 || command.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("Argument 'command' must not contain line breaks");
+        }
+        if (command.trim().startsWith("#")) {
+            throw new IllegalArgumentException("Argument 'command' must not start with '#'");
         }
     }
 
@@ -133,15 +167,17 @@ class BasicGMConnection implements GMConnection {
         }
     }
 
-    private @Nullable ScheduledFuture<?> scheduleTimeout(ReaderWriterProcess current, AtomicBoolean timedOut) {
-        if (commandTimeout.isZero() || commandTimeout.isNegative()) {
-            return null;
-        }
-        long timeoutNanos = commandTimeout.toNanos();
-        return TimeoutScheduler.INSTANCE.schedule(() -> {
-            timedOut.set(true);
-            Thread.ofVirtual().name("gm4java-destroy").start(current::destroy);
-        }, timeoutNanos, TimeUnit.NANOSECONDS);
+    static ScheduledFuture<?> scheduleDestroy(Duration timeout, Runnable destroyAction) {
+        long timeoutNanos = timeout.compareTo(MAX_NANOS_DURATION) > 0 ? Long.MAX_VALUE : timeout.toNanos();
+        return TimeoutScheduler.INSTANCE.schedule(destroyAction, timeoutNanos, TimeUnit.NANOSECONDS);
+    }
+
+    private ScheduledFuture<?> scheduleTimeout(ReaderWriterProcess current, AtomicInteger timeoutState) {
+        return scheduleDestroy(commandTimeout, () -> {
+            if (timeoutState.compareAndSet(STATE_RUNNING, STATE_TIMED_OUT)) {
+                Thread.ofVirtual().name("gm4java-destroy").start(current::destroy);
+            }
+        });
     }
 
     private GMServiceException timeoutException(@Nullable Throwable cause) {
@@ -149,72 +185,161 @@ class BasicGMConnection implements GMConnection {
         return cause == null ? new GMServiceException(message) : new GMServiceException(message, cause);
     }
 
-    private void sendCommand(ReaderWriterProcess current, @Nullable String command, List<String> arguments)
+    private static String formatCommandLine(@Nullable String command, List<String> arguments) {
+        StringBuilder line = new StringBuilder();
+        if (command != null) {
+            line.append(command);
+        }
+        for (String s : arguments) {
+            line.append(' ').append(QUOTE);
+            int index = s.indexOf(QUOTE);
+            if (index < 0) {
+                line.append(s);
+            } else {
+                int start = 0;
+                do {
+                    line.append(s, start, index + 1).append(QUOTE);
+                    start = index + 1;
+                    index = s.indexOf(QUOTE, start);
+                } while (index >= 0);
+                if (start < s.length()) {
+                    line.append(s, start, s.length());
+                }
+            }
+            line.append(QUOTE);
+        }
+        if (line.length() + EOL_SIZE > MAX_BATCH_COMMAND_LENGTH) {
+            throw new IllegalArgumentException(
+                    "Serialized GraphicsMagick batch command exceeds maximum length of "
+                            + MAX_BATCH_COMMAND_LENGTH + " characters");
+        }
+        line.append(EOL);
+        return line.toString();
+    }
+
+    private static void sendCommandLine(ReaderWriterProcess current, String formattedLine)
             throws GMServiceException {
         Writer toGm = current.getWriter();
         try {
-            if (command != null) {
-                toGm.write(command);
-            }
-            for (String s : arguments) {
-                toGm.write(' ');
-                toGm.write(QUOTE);
-                int index = s.indexOf(QUOTE);
-                if (index < 0) {
-                    toGm.write(s);
-                } else {
-                    int start = 0;
-                    do {
-                        toGm.write(s, start, index - start + 1);
-                        toGm.write(QUOTE);
-                        start = index + 1;
-                        index = s.indexOf(QUOTE, start);
-                    } while (index >= 0);
-                    if (start < s.length()) {
-                        toGm.write(s, start, s.length() - start);
-                    }
-                }
-                toGm.write(QUOTE);
-            }
-            toGm.write(EOL);
+            toGm.write(formattedLine);
             toGm.flush();
         } catch (IOException e) {
             throw new GMServiceException(e.getMessage(), e);
         }
     }
 
-    private String readResult(ReaderWriterProcess current, AtomicBoolean timedOut)
+    private String readResult(ReaderWriterProcess current)
             throws IOException, GMServiceException, GMException {
         String passSentinel = current.getPassSentinel();
         String failSentinel = current.getFailSentinel();
-        String line;
         BufferedReader fromGm = current.getReader();
+        String firstLine = null;
+        boolean multiLine = false;
         sb.setLength(0);
-        while ((line = readLine(fromGm)) != null) {
+        String line;
+        while ((line = nextLine(fromGm, passSentinel, failSentinel, multiLine ? sb.length() : (firstLine == null
+                ? 0 : firstLine.length() + EOL_SIZE))) != null) {
             if (line.equals(passSentinel)) {
+                if (!multiLine) {
+                    return firstLine == null ? "" : firstLine;
+                }
                 return getGMOutput();
             }
             if (line.equals(failSentinel)) {
-                String output = getGMOutput();
+                String output = multiLine ? getGMOutput() : (firstLine == null ? "" : firstLine);
                 if (isIOError(output)) {
                     throw new IOException(output);
                 }
                 throw new GMException(output);
             }
-            if (maxOutputChars > 0 && sb.length() + line.length() > maxOutputChars) {
-                sb.setLength(0);
-                sb.trimToSize();
-                close();
-                throw new GMServiceException(
-                        "GraphicsMagick output exceeded maximum allowed size of " + maxOutputChars + " characters");
+            if (!multiLine && firstLine == null) {
+                firstLine = line;
+            } else {
+                if (!multiLine) {
+                    sb.append(firstLine).append(EOL);
+                    multiLine = true;
+                }
+                if (maxOutputChars > 0 && line.length() > maxOutputChars - sb.length()) {
+                    throw outputExceededException();
+                }
+                sb.append(line).append(EOL);
             }
-            sb.append(line).append(EOL);
         }
-        if (timedOut.get()) {
-            throw timeoutException(null);
+        String partial = multiLine ? getGMOutput() : (firstLine == null ? "" : firstLine);
+        throw new GMServiceException("Input from GraphicsMagick was closed unexpectedly after receiving: " + partial);
+    }
+
+    private @Nullable String nextLine(
+            BufferedReader reader,
+            String passSentinel,
+            String failSentinel,
+            int bufferedChars) throws GMServiceException {
+        if (maxOutputChars <= 0) {
+            return readLine(reader);
         }
-        throw new GMServiceException("Input from GraphicsMagick was closed unexpectedly after receiving: "
-                + getGMOutput());
+        int remaining = Math.max(0, maxOutputChars - bufferedChars);
+        int sentinelAllowance = Math.max(passSentinel.length(), failSentinel.length());
+        int maxAllowed = remaining > Integer.MAX_VALUE - sentinelAllowance
+                ? Integer.MAX_VALUE
+                : remaining + sentinelAllowance;
+        return readBoundedLine(reader, maxAllowed, passSentinel, failSentinel, remaining);
+    }
+
+    private @Nullable String readBoundedLine(
+            BufferedReader reader,
+            int maxReadChars,
+            String passSentinel,
+            String failSentinel,
+            int remainingOutputChars) throws GMServiceException {
+        StringBuilder lineBuf = new StringBuilder();
+        try {
+            int ch;
+            while ((ch = reader.read()) != -1) {
+                if (ch == '\n') {
+                    return lineBuf.toString();
+                }
+                if (ch == '\r') {
+                    reader.mark(1);
+                    int next = reader.read();
+                    if (next != '\n' && next != -1) {
+                        reader.reset();
+                    }
+                    return lineBuf.toString();
+                }
+                if (lineBuf.length() >= maxReadChars) {
+                    throw outputExceededException();
+                }
+                lineBuf.append((char) ch);
+                if (lineBuf.length() > remainingOutputChars
+                        && !isPrefixOf(lineBuf, passSentinel)
+                        && !isPrefixOf(lineBuf, failSentinel)) {
+                    throw outputExceededException();
+                }
+            }
+        } catch (IOException e) {
+            throw new GMServiceException(e.getMessage(), e);
+        }
+        return lineBuf.isEmpty() ? null : lineBuf.toString();
+    }
+
+    private static boolean isPrefixOf(CharSequence prefix, String target) {
+        if (prefix.length() > target.length()) {
+            return false;
+        }
+        for (int i = 0; i < prefix.length(); i++) {
+            if (prefix.charAt(i) != target.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private GMServiceException outputExceededException() {
+        sb.setLength(0);
+        sb.trimToSize();
+        close();
+        return new GMServiceException(
+                "GraphicsMagick output exceeded maximum allowed size of " + maxOutputChars + " characters");
     }
 
     private static boolean isIOError(String output) {
@@ -240,7 +365,7 @@ class BasicGMConnection implements GMConnection {
         return output;
     }
 
-    private String readLine(BufferedReader reader) throws GMServiceException {
+    private static @Nullable String readLine(BufferedReader reader) throws GMServiceException {
         try {
             return reader.readLine();
         } catch (IOException e) {
@@ -249,13 +374,19 @@ class BasicGMConnection implements GMConnection {
     }
 
     private static final class TimeoutScheduler {
-        private static final ScheduledExecutorService INSTANCE = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "gm4java-command-timeout");
-            thread.setDaemon(true);
-            return thread;
-        });
+        private static final ScheduledThreadPoolExecutor INSTANCE = createExecutor();
 
         private TimeoutScheduler() {
+        }
+
+        private static ScheduledThreadPoolExecutor createExecutor() {
+            ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
+                Thread thread = new Thread(runnable, "gm4java-command-timeout");
+                thread.setDaemon(true);
+                return thread;
+            });
+            executor.setRemoveOnCancelPolicy(true);
+            return executor;
         }
     }
 }

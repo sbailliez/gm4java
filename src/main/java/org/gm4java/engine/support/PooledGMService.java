@@ -23,6 +23,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * A {@link GMService} that manages and uses a pool of GraphicsMagick instances. This implementation uses
@@ -176,11 +177,11 @@ public class PooledGMService implements GMService {
 
     private static final class ConnectionWrapper implements GMConnection {
         private final GMConnectionPool pool;
-        private @Nullable PooledGMConnection real;
+        private final AtomicReference<@Nullable PooledGMConnection> real;
 
         private ConnectionWrapper(GMConnectionPool pool) throws GMServiceException {
             this.pool = pool;
-            this.real = pool.borrowObject();
+            this.real = new AtomicReference<>(pool.borrowObject());
         }
 
         @Override
@@ -196,16 +197,15 @@ public class PooledGMService implements GMService {
 
         @Override
         public void close() {
-            PooledGMConnection current = real;
+            PooledGMConnection current = real.getAndSet(null);
             if (current == null) {
                 return;
             }
-            real = null;
             pool.releaseObject(current);
         }
 
         private PooledGMConnection requireOpen() throws GMServiceException {
-            PooledGMConnection current = real;
+            PooledGMConnection current = real.get();
             if (current == null) {
                 throw new GMServiceException("GMConnection is already closed.");
             }

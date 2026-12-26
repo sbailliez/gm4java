@@ -73,6 +73,15 @@ class GMBatchCommandTest {
     }
 
     @Test
+    void run_handlesGMExceptionWithNullMessage_andCustomErrorConsumer() throws Exception {
+        GMBatchCommand sut = new GMBatchCommand(service, "bad");
+        IMOperation op = new IMOperation();
+        op.addImage(SOURCE_IMAGE);
+        when(service.execute(anyList())).thenThrow(new GMException(null, new RuntimeException("root")));
+        assertThatThrownBy(() -> sut.run(op)).isInstanceOf(CommandException.class);
+    }
+
+    @Test
     void run_chokes_whenErrorConsumerIsNull() throws Exception {
         GMBatchCommand sut = new GMBatchCommand(service, "bad");
         IMOperation op = new IMOperation();
@@ -151,8 +160,11 @@ class GMBatchCommandTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<String>> captor = ArgumentCaptor.forClass(List.class);
         verify(service).execute(captor.capture());
-        assertThat(captor.getValue())
-                .isEqualTo(Arrays.asList(command, captor.getValue().get(1), "-resize", "80x60", TARGET_IMAGE));
+        List<String> captured = captor.getValue();
+        assertThat(captured).hasSize(5);
+        assertThat(captured.get(0)).isEqualTo(command);
+        assertThat(captured.get(1)).isNotBlank().isNotEqualTo(TARGET_IMAGE);
+        assertThat(captured.subList(2, 5)).containsExactly("-resize", "80x60", TARGET_IMAGE);
     }
 
     @Test

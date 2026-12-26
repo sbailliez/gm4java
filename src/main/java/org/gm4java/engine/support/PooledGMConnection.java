@@ -51,6 +51,9 @@ class PooledGMConnection extends BasicGMConnection {
     @Override
     protected String execute(@Nullable String command, List<String> arguments)
             throws IOException, GMException, GMServiceException {
+        if (exception != null) {
+            throw new GMServiceException(exception.getMessage(), exception);
+        }
         count++;
         try {
             return super.execute(command, arguments);
@@ -79,32 +82,34 @@ class PooledGMConnection extends BasicGMConnection {
     }
 
     boolean isHealthy() {
-        if (exception != null || !isAlive()) {
-            return false;
-        }
-        int limit = pool.getEvictAfterNumberOfUse();
-        if (limit > 0 && count > limit) {
-            return false;
-        }
-        return !isExpired();
+        return unhealthyReason() == null;
     }
 
     void ensureHealthy() throws GMServiceException {
+        String reason = unhealthyReason();
+        if (reason != null) {
+            throw exception != null
+                    ? new GMServiceException(reason, exception)
+                    : new GMServiceException(reason);
+        }
+    }
+
+    private @Nullable String unhealthyReason() {
         if (exception != null) {
-            throw new GMServiceException(exception.getMessage(), exception);
+            return exception.getMessage() != null ? exception.getMessage() : exception.toString();
         }
         if (!isAlive()) {
-            throw new GMServiceException("Underlying GraphicsMagick process is no longer alive.");
+            return "Underlying GraphicsMagick process is no longer alive.";
         }
         int limit = pool.getEvictAfterNumberOfUse();
         if (limit > 0 && count > limit) {
-            throw new GMServiceException(String.format(
-                    "Instance is stale, executed %d commands which exceeded the %d limit.", count, limit));
+            return String.format(
+                    "Instance is stale, executed %d commands which exceeded the %d limit.", count, limit);
         }
         if (isExpired()) {
-            throw new GMServiceException(
-                    "Instance exceeded maximum connection lifetime of " + pool.getMaxConnectionLifetime() + ".");
+            return "Instance exceeded maximum connection lifetime of " + pool.getMaxConnectionLifetime() + ".";
         }
+        return null;
     }
 
     private boolean isExpired() {
@@ -112,6 +117,6 @@ class PooledGMConnection extends BasicGMConnection {
         if (maxLifetime == null || maxLifetime.isZero() || maxLifetime.isNegative()) {
             return false;
         }
-        return clockNanos.getAsLong() - createdNanos >= maxLifetime.toNanos();
+        return Duration.ofNanos(clockNanos.getAsLong() - createdNanos).compareTo(maxLifetime) >= 0;
     }
 }

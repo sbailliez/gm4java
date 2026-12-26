@@ -77,14 +77,17 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
             String passSentinel,
             String failSentinel,
             String... command) throws IOException {
-        this(startProcess(environment, command), passSentinel, failSentinel);
+        this(
+                Objects.requireNonNull(passSentinel, "passSentinel"),
+                Objects.requireNonNull(failSentinel, "failSentinel"),
+                startProcess(environment, command));
     }
 
     ReaderWriterProcessImpl(Process process) {
-        this(process, Constants.GM_PASS, Constants.GM_FAIL);
+        this(Constants.GM_PASS, Constants.GM_FAIL, process);
     }
 
-    ReaderWriterProcessImpl(Process process, String passSentinel, String failSentinel) {
+    private ReaderWriterProcessImpl(String passSentinel, String failSentinel, Process process) {
         this.process = Objects.requireNonNull(process, "process");
         this.passSentinel = Objects.requireNonNull(passSentinel, "passSentinel");
         this.failSentinel = Objects.requireNonNull(failSentinel, "failSentinel");
@@ -165,13 +168,15 @@ class ReaderWriterProcessImpl implements ReaderWriterProcess {
             if (!destroyed.compareAndSet(false, true)) {
                 return;
             }
+            // Terminate the child process FIRST so any caller blocked inside BufferedReader.readLine()
+            // or BufferedWriter.write() unblocks immediately instead of deadlocking on their internal locks.
             try {
-                quietlyClose(writer);
-                quietlyClose(outputStream);
-                quietlyClose(reader);
-                quietlyClose(inputStream);
-            } finally {
                 terminateProcess();
+            } finally {
+                quietlyClose(outputStream);
+                quietlyClose(inputStream);
+                quietlyClose(writer);
+                quietlyClose(reader);
             }
         }
 

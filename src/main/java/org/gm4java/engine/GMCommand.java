@@ -25,10 +25,13 @@ import java.util.Objects;
 /**
  * Zero-dependency fluent builder for GraphicsMagick batch commands.
  * <p>
+ * Instances are mutable and not thread safe; create a fresh builder per command.
+ * <p>
  * Example:
  * <pre>{@code
  * GMCommand.convert()
- *     .input(sourcePath)
+ *     .sizeHint(300, 300)
+ *     .inputFirstFrame(sourcePath)
  *     .resize(300, 300)
  *     .stripProfiles()
  *     .quality(85)
@@ -37,14 +40,13 @@ import java.util.Objects;
  * }</pre>
  */
 public final class GMCommand {
+    private static final double MIN_QUALITY = 0.0;
+    private static final double MAX_QUALITY = 100.0;
+
     private final List<String> args = new ArrayList<>();
 
     private GMCommand(String subcommand) {
-        Objects.requireNonNull(subcommand, "subcommand");
-        if (subcommand.isBlank()) {
-            throw new IllegalArgumentException("subcommand must not be blank");
-        }
-        args.add(subcommand);
+        args.add(requireNonBlank(subcommand, "subcommand"));
     }
 
     /**
@@ -125,27 +127,26 @@ public final class GMCommand {
      * Appends a single flag option (such as {@code "-ping"}).
      *
      * @param flag
-     *            the flag to append
+     *            the flag to append (must not be blank)
      * @return this builder
      */
     public GMCommand flag(String flag) {
-        return arg(flag);
+        args.add(requireNonBlank(flag, "flag"));
+        return this;
     }
 
     /**
      * Appends an option and its value (such as {@code "-format"}, {@code "%w %h"}).
      *
      * @param option
-     *            the option name
+     *            the option name (must not be blank)
      * @param value
-     *            the option value
+     *            the option value (may be empty, must not be null)
      * @return this builder
      */
     public GMCommand option(String option, String value) {
-        Objects.requireNonNull(option, "option");
-        Objects.requireNonNull(value, "value");
-        args.add(option);
-        args.add(value);
+        args.add(requireNonBlank(option, "option"));
+        args.add(Objects.requireNonNull(value, "value"));
         return this;
     }
 
@@ -205,11 +206,7 @@ public final class GMCommand {
      * @return this builder
      */
     public GMCommand inputFrame(Path path, int frameIndex) {
-        Objects.requireNonNull(path, "path");
-        if (frameIndex < 0) {
-            throw new IllegalArgumentException("frameIndex must not be negative");
-        }
-        return arg(path + "[" + frameIndex + "]");
+        return inputFrame(Objects.requireNonNull(path, "path").toString(), frameIndex);
     }
 
     /**
@@ -222,11 +219,14 @@ public final class GMCommand {
      * @return this builder
      */
     public GMCommand inputFrame(File file, int frameIndex) {
-        Objects.requireNonNull(file, "file");
+        return inputFrame(Objects.requireNonNull(file, "file").getPath(), frameIndex);
+    }
+
+    private GMCommand inputFrame(String pathString, int frameIndex) {
         if (frameIndex < 0) {
             throw new IllegalArgumentException("frameIndex must not be negative");
         }
-        return arg(file.getPath() + "[" + frameIndex + "]");
+        return arg(pathString + "[" + frameIndex + "]");
     }
 
     /**
@@ -312,17 +312,20 @@ public final class GMCommand {
      * @return this builder
      */
     public GMCommand resize(String geometry) {
-        return option("-resize", geometry);
+        return option("-resize", requireNonBlank(geometry, "geometry"));
     }
 
     /**
      * Appends {@code -quality <quality>}.
      *
      * @param quality
-     *            image quality value (0 to 100)
+     *            image quality value (0 to 100 inclusive, finite)
      * @return this builder
      */
     public GMCommand quality(double quality) {
+        if (!Double.isFinite(quality) || quality < MIN_QUALITY || quality > MAX_QUALITY) {
+            throw new IllegalArgumentException("quality must be a finite number between 0 and 100");
+        }
         return option("-quality", Double.toString(quality));
     }
 
@@ -377,5 +380,13 @@ public final class GMCommand {
     public String execute(GMExecutor executor) throws IOException, GMException, GMServiceException {
         Objects.requireNonNull(executor, "executor");
         return executor.execute(toCommandList());
+    }
+
+    private static String requireNonBlank(String value, String name) {
+        Objects.requireNonNull(value, name);
+        if (value.isBlank()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
+        return value;
     }
 }

@@ -41,6 +41,7 @@ public class SimpleGMService implements GMService {
     public static final String DEFAULT_GM_PATH = Constants.DEFAULT_GM_PATH;
 
     private final GMProcessFactory.Builder builder;
+    private final Object configLock = new Object();
     private volatile GMProcessFactory factory;
     private volatile Map<String, String> environment = Map.of();
     private volatile Duration commandTimeout = Duration.ZERO;
@@ -76,7 +77,9 @@ public class SimpleGMService implements GMService {
      */
     public void setGMPath(String gmPath) {
         Objects.requireNonNull(gmPath, "gmPath");
-        this.factory = builder.buildFactory(gmPath, environment);
+        synchronized (configLock) {
+            this.factory = builder.buildFactory(gmPath, this.environment);
+        }
     }
 
     /**
@@ -89,11 +92,8 @@ public class SimpleGMService implements GMService {
     public String getGraphicsMagickVersion() throws GMServiceException {
         try {
             return factory.getVersion().toString();
-        } catch (RuntimeException e) {
-            if (e.getCause() instanceof IOException io) {
-                throw new GMServiceException(io.getMessage(), io);
-            }
-            throw e;
+        } catch (IOException e) {
+            throw new GMServiceException(e.getMessage(), e);
         }
     }
 
@@ -114,8 +114,11 @@ public class SimpleGMService implements GMService {
      */
     public void setEnvironment(Map<String, String> environment) {
         Objects.requireNonNull(environment, "environment");
-        this.environment = Map.copyOf(environment);
-        this.factory = builder.buildFactory(factory.getGMPath(), this.environment);
+        synchronized (configLock) {
+            Map<String, String> copy = Map.copyOf(environment);
+            this.environment = copy;
+            this.factory = builder.buildFactory(this.factory.getGMPath(), copy);
+        }
     }
 
     /**
@@ -129,10 +132,13 @@ public class SimpleGMService implements GMService {
     public void putEnvironment(String name, String value) {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(value, "value");
-        Map<String, String> updated = new LinkedHashMap<>(this.environment);
-        updated.put(name, value);
-        this.environment = Map.copyOf(updated);
-        this.factory = builder.buildFactory(factory.getGMPath(), this.environment);
+        synchronized (configLock) {
+            Map<String, String> updated = new LinkedHashMap<>(this.environment);
+            updated.put(name, value);
+            Map<String, String> copy = Map.copyOf(updated);
+            this.environment = copy;
+            this.factory = builder.buildFactory(this.factory.getGMPath(), copy);
+        }
     }
 
     /**

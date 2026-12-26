@@ -51,8 +51,11 @@ class GMOperationTest {
     }
 
     @Test
-    void source_throwsException_whenFileIsNull() {
+    void source_throwsException_whenFileIsNull_withoutMutatingArgs() {
         assertThatThrownBy(() -> sut.source((File) null, 1, 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(sut.getCmdArgs()).isEmpty();
+        assertThatThrownBy(() -> sut.source((Path) null, 1, 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(sut.getCmdArgs()).isEmpty();
     }
 
     @Test
@@ -108,6 +111,25 @@ class GMOperationTest {
     void scale_throwsException_whenHeightIsNotPositive() {
         assertThatThrownBy(() -> sut.scale(1, 0, EnumSet.of(GeometryAnnotation.FitUsingAspectRatio)))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void resize_deduplicatesAnnotations_andValidatesNullAnnotations() {
+        sut.resize(100, 100, List.of(GeometryAnnotation.ForceDimensions, GeometryAnnotation.ForceDimensions));
+        assertThat(sut.getCmdArgs()).containsExactly("-resize", "100x100!");
+        assertThatThrownBy(() -> sut.resize(10, 10, null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rotateAndQuality_validateFiniteAndRange() {
+        assertThatThrownBy(() -> sut.rotate(Double.NaN, RotationAnnotation.Always))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> sut.rotate(Double.POSITIVE_INFINITY, RotationAnnotation.Always))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> sut.quality(-1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> sut.quality(101)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> sut.quality(Double.NaN)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> sut.addRawArg(null)).isInstanceOf(NullPointerException.class);
     }
 
     @Test
