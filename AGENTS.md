@@ -1,0 +1,93 @@
+# AGENTS.md
+
+Instructions, architecture boundaries, quality gates, and lessons learned for working in `gm4java`.
+
+## Project Overview & Module Boundaries
+
+Java 25 multi-module Maven reactor (`com.sharneng:gm4java-parent:2.0.0-SNAPSHOT`):
+
+| Module | Artifact / Role | Dependency Rules |
+|---|---|---|
+| `gm4java-client` | Modern standalone Java 25 client (`org.gm4java.client`) | **Zero third-party runtime deps** — only compile-time `org.jspecify:jspecify` and JDK `System.Logger`. Never pull in `commons-pool2`, `slf4j-api`, or `im4java`. |
+| `gm4java` | Backward-compatible 1.x drop-in (`org.gm4java.engine.*`, `org.gm4java.engine.support.*`, optional `provided` `org.gm4java.im4java.*`) | Preserve exact 1.x API compatibility, Apache Commons Pool 2, and `provided` `im4java`. |
+| `gm4java-ffm` | In-process Java 25 FFM bindings to `libGraphicsMagickWand` (`org.gm4java.ffm`) | Depends only on `gm4java-client` + JDK 25 FFM. |
+| `gm4java-ffm-generator` | Build-time Clang JSON AST code generator for `gm4java-ffm` | **Zero third-party runtime deps**. |
+| `gm4java-benchmarks` | Leaf JMH benchmark suite comparing `GMClient`, `GMFfm`, and optional `vips-ffm` | Nothing may depend on this module. Keep optional third-party engines isolated in separate benchmark classes so GM-only runs and CI never need `libvips`. |
+
+## Build, Verification & Benchmark Commands
+
+```bash
+# Full build, Error Prone/NullAway, tests (incl. native FFM tests), JaCoCo, Javadoc, Checkstyle
+mvn -B verify -Dgm4java.ffm.requireNative=true
+
+# Offline equivalent (when dependencies are already cached)
+mvn -o -B verify -Dgm4java.ffm.requireNative=true
+
+# Full verification including soak and leak test suites
+mvn -B verify -Psoak -Dgm4java.ffm.requireNative=true
+
+# Regenerate FFM bindings after editing the generator or wand-api-manifest.json
+./gm4java-ffm-generator/regenerate.sh           # local clang + GraphicsMagick headers
+./gm4java-ffm-generator/regenerate.sh --docker  # pinned container build
+
+# Build and run JMH benchmarks
+mvn -pl gm4java-benchmarks -am package -DskipTests
+java --enable-native-access=ALL-UNNAMED \
+  -cp "gm4java-benchmarks/target/classes:$(cat gm4java-benchmarks/target/runtime.classpath)" \
+  org.gm4java.benchmarks.BenchmarkRunner --quick
+```
+
+Supported `BenchmarkRunner` modes: `--quick` (GM-only, no `libvips` required), `--quick-vips` (or `--quick --with-vips`), `--vips-only`, or standard JMH CLI arguments (e.g. `IdentifyBenchmark -f 1 -wi 2 -i 3`).
+
+Note on native access: running `gm4java-ffm` requires `--enable-native-access=org.gm4java.ffm` (or `--enable-native-access=ALL-UNNAMED` on the classpath).
+
+## Quality Gates
+
+Every change must satisfy all reactor gates:
+
+- **Java 25** (`maven.compiler.release=25`) with `-Xlint:all,-serial`.
+- **Null safety**: JSpecify `@NullMarked` on every package (`package-info.java`), enforced via Error Prone + NullAway at `ERROR` (`AnnotatedPackages=org.gm4java`, `JSpecifyMode=true`).
+- **Checkstyle** (`checkstyle-config.xml`): **0 violations** — max line length `128`, UTF-8, LF ending with final newline, no trailing whitespace, no tabs, no star/unused/redundant imports, no magic numbers, Javadoc on packages/types/public-protected fields, `FinalClass`, `HideUtilityClassConstructor`, `MissingSwitchDefault`, no `TODO` comments.
+- **Javadoc**: `doclint=all,-missing` must pass during `package`.
+- **Coverage (JaCoCo)**: `>= 90%` line and `>= 80%` branch per bundle (`gm4java-benchmarks` skips the check).
+
+## DOs & DON'Ts — Lessons Learned
+
+### GraphicsMagick Batch & CLI (`gm4java`, `gm4java-client`)
+
+- **DO** use per-process random `-pass`/`-fail` sentinels in `gm batch` so command output containing `OK`/`NG` can never desynchronize pooled workers.
+- **DON'T** put `%r`, `%k`, `%q`, or `%A` in `identify -ping -format`. In GraphicsMagick, requesting any of those four specifiers silently disables `-ping` and triggers a full pixel cache allocation and decode (300–400× slower on 12 MP images). Keep default probes limited to ping-safe specifiers (`%w`, `%h`, `%m`, `%n`, `%[EXIF:Orientation]`).
+- **DO** validate the 4096-byte UTF-8 `gm batch` buffer limit and reject unbalanced quotes, control characters, blank/comment lines, and `set` built-ins before sending commands.
+- **DO** run `ImageSniffer` magic-byte checks before invoking GraphicsMagick (including the ISOBMFF box-size header check against EPT/FIG polyglots), pin input decoders with `<prefix>:/abs/path`, and default single-frame operations to `[0]`.
+- **DO** default `OMP_NUM_THREADS=1` to avoid OpenMP thread oversubscription under concurrent callers.
+- **DO** locate the `gm` executable by inspecting `PATH` and standard install directories directly — **DON'T** spawn `ProcessBuilder(path).start()` probes that leak un-reaped processes or open streams.
+
+### Java 25 FFM & Native Interop (`gm4java-ffm`, `gm4java-ffm-generator`)
+
+- **DO** bind only opaque Wand handles (`MagickWand`, `PixelWand`, `DrawingWand`) plus the minimal MagickCore lifecycle/resource API. **DON'T** bind internal MagickCore structs (`Image`, `ImageInfo`, etc.) whose layouts vary across Q8/Q16/Q32 builds.
+- **DO** initialize GraphicsMagick once with `InitializeMagickEx(NULL, MAGICK_OPT_NO_SIGNAL_HANDER, NULL)` (preserves HotSpot signal handlers) and default `ThreadsResource=1`.
+- **DO** create new wands by cloning a single empty template wand per type under lock rather than calling `New*Wand()` concurrently (avoids MT-unsafe `setlocale(3)`).
+- **DO** bind all wands to the session's `Arena.ofConfined()`, keep `GMSession.close()` owner-thread-safe, and use short-lived scratch arenas for temporary C strings and out-parameters.
+- **DO** preserve distinct ABI layout kinds for `C_LONG`, `C_ULONG`, `C_SIZE_T`, `C_SSIZE_T`, `INT64`, and `UINT64` (LLP64 safety) and guard unsigned arguments as non-negative.
+- **DO** guard known C abort traps before crossing into native code (e.g., empty-wand `MagickWriteImages` triggers `SIGABRT`).
+- **DO** keep support for `--enable-symbol-prefix` (`Gm*`-prefixed symbols) and macOS/Linux/Windows library search paths in `NativeBindings`.
+- **DON'T** hand-edit generated files under `org.gm4java.ffm.raw`, `org.gm4java.ffm.enums`, or `*WandBase`. Modify `gm4java-ffm-generator` or `wand-api-manifest.json` and run `regenerate.sh`.
+- **DO** note the Wand API gap: `wand/magick_wand.h` has `MagickPingImage` for file paths, not `MagickPingImageBlob` for `byte[]` (hence `GMFfm.identify(byte[])` decodes). Do not work around this by coupling FFM to unstable MagickCore `Image` struct offsets.
+
+### JVM Memory & I/O Hygiene
+
+- **DON'T** use `Files.readAllBytes(Path)` (or unchunked `FileChannel` bulk reads/writes) for image files in production code. In JDK 25, `Files.readAllBytes` issues a single unchunked `ChannelInputStream.read(buf, 0, size)` that caches an image-sized direct `ByteBuffer` in `sun.nio.ch.Util.bufferCache` per thread for the thread's lifetime.
+- **DO** use `new FileInputStream(file).readAllBytes()` for bulk image reads (bypasses `FileChannel` and the direct buffer cache). Note that JDK 25's `Files.write(Path, byte[])` loops in 8 KiB chunks and is safe, whereas Commons IO `FileUtils.writeByteArrayToFile` / `readFileToByteArray` are not.
+- **DON'T** override `finalize()`. Always prefer try-with-resources, using `java.lang.ref.Cleaner` only as a safety net for unclosed handles.
+
+### Benchmarking (`gm4java-benchmarks`)
+
+- **DO** keep optional third-party libraries (e.g., `vips-ffm`) in separate `Vips*Benchmark` classes so forked JMH VMs never cross-contaminate native libraries and GM-only runs never require `libvips`.
+- **DO** enforce apples-to-apples controls across engines: identical deterministic photographic-like JPEG fixtures, output `Q=85`, metadata stripped (`strip` / `keep=0`), `Lanczos` / `Lanczos3`, single thread per operation (`OMP_NUM_THREADS=1`, `ThreadsResource=1`, `vips_concurrency_set(1)`), and disabled libvips operation cache (`vips_cache_set_max(0)`).
+- **DON'T** enable `maven-shade-plugin` unless required; `gm4java-benchmarks` uses `maven-dependency-plugin:build-classpath` (`target/runtime.classpath`) so offline builds work cleanly.
+- **DO** remember that JMH forked VMs communicate over loopback TCP sockets, so sandboxed environments without loopback access must allow networking when running JMH forks.
+
+### Git & Privacy Hygiene
+
+- **DO** commit using a GitHub no-reply author email (e.g., `<id>+<username>@users.noreply.github.com`) rather than a personal or work email address.
+- **DON'T** include personal/work email addresses or unrelated organization, service, or internal repository references in code, docs, tests, or commit messages.
