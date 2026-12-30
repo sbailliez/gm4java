@@ -18,20 +18,20 @@ Java 25 multi-module Maven reactor (`dev.sokwelabs:gmagick4j-parent:2.0.0-SNAPSH
 
 ```bash
 # Full build, Error Prone/NullAway, tests (incl. native FFM tests), JaCoCo, Javadoc, Checkstyle
-mvn -B verify -Dgmagick4j.ffm.requireNative=true
+./mvnw -B verify -Dgmagick4j.ffm.requireNative=true
 
 # Offline equivalent (when dependencies are already cached)
-mvn -o -B verify -Dgmagick4j.ffm.requireNative=true
+./mvnw -o -B verify -Dgmagick4j.ffm.requireNative=true
 
 # Full verification including soak and leak test suites
-mvn -B verify -Psoak -Dgmagick4j.ffm.requireNative=true
+./mvnw -B verify -Psoak -Dgmagick4j.ffm.requireNative=true
 
 # Regenerate FFM bindings after editing the generator or wand-api-manifest.json
 ./gmagick4j-ffm-generator/regenerate.sh           # local clang + GraphicsMagick headers
 ./gmagick4j-ffm-generator/regenerate.sh --docker  # pinned container build
 
 # Build and run JMH benchmarks
-mvn -pl gmagick4j-benchmarks -am package -DskipTests
+./mvnw -pl gmagick4j-benchmarks -am package -DskipTests
 java --enable-native-access=ALL-UNNAMED \
   -cp "gmagick4j-benchmarks/target/classes:$(cat gmagick4j-benchmarks/target/runtime.classpath)" \
   dev.sokwelabs.gmagick4j.benchmarks.BenchmarkRunner --quick

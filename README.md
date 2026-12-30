@@ -140,7 +140,7 @@ try (GMClient client = GMClient.create(clientConfig)) {
 ## Building & Testing
 
 ```bash
-mvn verify
+./mvnw verify
 ```
 
 Runs compilation (with Error Prone + NullAway), unit and integration tests, JaCoCo report and coverage gate, source/Javadoc JAR packaging, and Checkstyle. `GMIntegrationTest` runs automatically when `gm` is available on `PATH` (or via `GMService.findExecutable()`) and is skipped otherwise. Opt-in `@Tag("soak")` stress and leak tests are excluded from the default build.
@@ -149,13 +149,13 @@ To run the soak and leak verification suite against a real `gm` binary (checking
 
 ```bash
 # Run only the soak & leak tests
-mvn test -Psoak -Dgroups=soak
+./mvnw test -Psoak -Dgroups=soak
 
 # Run the full build including soak & leak tests
-mvn verify -Psoak
+./mvnw verify -Psoak
 ```
 
-A scheduled weekly (and manually triggerable) GitHub Actions workflow ([`.github/workflows/soak.yml`](.github/workflows/soak.yml)) runs `mvn -B verify -Psoak`.
+A scheduled weekly (and manually triggerable) GitHub Actions workflow ([`.github/workflows/soak.yml`](.github/workflows/soak.yml)) runs `./mvnw -B verify -Psoak`.
 
 ## Detailed Feature Reference
 
@@ -379,7 +379,7 @@ The `gmagick4j-benchmarks` module provides a JMH suite covering four workloads â
 `vips-ffm` benchmarks live in separate classes, so GM-only runs never load `libvips` and normal Maven builds never require `libvips-dev`:
 
 ```bash
-mvn -pl gmagick4j-benchmarks -am package -DskipTests
+./mvnw -pl gmagick4j-benchmarks -am package -DskipTests
 java --enable-native-access=ALL-UNNAMED \
   -cp "gmagick4j-benchmarks/target/classes:$(cat gmagick4j-benchmarks/target/runtime.classpath)" \
   dev.sokwelabs.gmagick4j.benchmarks.BenchmarkRunner --quick
@@ -445,4 +445,6 @@ Key takeaways:
 
 Originally created by Kenneth Xu as [sharneng/gm4java](https://github.com/sharneng/gm4java).
 
-Licensed under the [Apache License, Version 2.0](http://www.apache.org/licenses/LICENSE-2.0.txt).
+Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for the attribution.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md). The changes of each version are in [CHANGELOG.md](CHANGELOG.md).
