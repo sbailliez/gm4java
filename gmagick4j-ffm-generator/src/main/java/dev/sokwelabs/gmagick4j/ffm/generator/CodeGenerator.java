@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011 Original Authors
+ * Copyright (c) 2026 the gmagick4j authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -45,7 +45,7 @@ import javax.lang.model.SourceVersion;
 public final class CodeGenerator {
     private static final String LICENSE_HEADER = """
             /*
-             * Copyright (c) 2011 Original Authors
+             * Copyright (c) 2026 the gmagick4j authors
              *
              * Licensed under the Apache License, Version 2.0 (the "License");
              * you may not use this file except in compliance with the License.

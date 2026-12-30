@@ -1,0 +1,7 @@
+gmagick4j
+Copyright 2026 the gmagick4j authors
+
+This product is derived from gm4java (https://github.com/sharneng/gm4java),
+Copyright 2011 Original Authors, created by Kenneth Xu and licensed under the
+Apache License, Version 2.0. The gmagick4j authors changed the original files,
+renamed the packages, and added new modules.

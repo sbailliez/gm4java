@@ -37,9 +37,17 @@
 
     <developers>
         <developer>
+            <id>sokwelabs</id>
+            <name>Sokwe Labs</name>
+            <url>https://github.com/sokwelabs</url>
+        </developer>
+        <developer>
             <id>kennethxu</id>
             <name>Kenneth Xu</name>
             <email>kennethxu at sharneng dot com</email>
+            <roles>
+                <role>Author of gm4java 1.x</role>
+            </roles>
         </developer>
     </developers>
 
@@ -50,27 +58,27 @@
 
         <commons-pool2.version>2.13.1</commons-pool2.version>
         <slf4j.version>2.0.20</slf4j.version>
-        <jspecify.version>1.0.0</jspecify.version>
+        <jspecify.version>1.0.1</jspecify.version>
         <im4java.version>1.4.0</im4java.version>
         <jmh.version>1.37</jmh.version>
         <vips-ffm.version>1.11.2</vips-ffm.version>
 
-        <errorprone.version>2.53.0</errorprone.version>
+        <errorprone.version>2.54.0</errorprone.version>
         <nullaway.version>0.14.4</nullaway.version>
 
         <junit.version>6.1.3</junit.version>
-        <mockito.version>5.24.0</mockito.version>
+        <mockito.version>5.25.0</mockito.version>
         <assertj.version>3.27.7</assertj.version>
 
         <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
-        <maven-dependency-plugin.version>3.8.1</maven-dependency-plugin.version>
-        <maven-jar-plugin.version>3.4.2</maven-jar-plugin.version>
-        <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
+        <maven-dependency-plugin.version>3.11.0</maven-dependency-plugin.version>
+        <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
+        <maven-source-plugin.version>3.5.0</maven-source-plugin.version>
         <maven-surefire-plugin.version>3.7.0</maven-surefire-plugin.version>
         <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
         <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
-        <checkstyle.version>14.3.0</checkstyle.version>
-        <maven-javadoc-plugin.version>3.11.2</maven-javadoc-plugin.version>
+        <checkstyle.version>14.6.0</checkstyle.version>
+        <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
         <surefire.excludedGroups>soak</surefire.excludedGroups>
     </properties>
 
@@ -140,6 +148,19 @@
     </dependencyManagement>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>${project.basedir}/..</directory>
+                <targetPath>META-INF</targetPath>
+                <includes>
+                    <include>LICENSE</include>
+                    <include>NOTICE</include>
+                </includes>
+            </resource>
+        </resources>
         <pluginManagement>
             <plugins>
                 <plugin>
