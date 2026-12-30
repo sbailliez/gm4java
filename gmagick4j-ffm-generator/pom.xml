@@ -16,6 +16,10 @@
     <name>gmagick4j-ffm-generator</name>
     <description>Clang AST-driven code generator for gmagick4j-ffm GraphicsMagickWand bindings</description>
 
+    <properties>
+        <maven.deploy.skip>true</maven.deploy.skip>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.jspecify</groupId>

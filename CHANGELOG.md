@@ -11,6 +11,8 @@ First version of gmagick4j, derived from gm4java 1.1.1.
 - Java 25 is the minimum version.
 - Commons Pool 2 replaces Commons Pool 1.6. JMX is off by default.
 - `im4java` is an optional dependency.
+- `gmagick4j-client` and `gmagick4j-ffm` are Java modules. `dev.sokwelabs.gmagick4j.ffm.raw` is not exported.
+- A raw command that hides `set` behind quotes, such as `s"e"t -feedback off`, is refused.
 
 ### Added
 

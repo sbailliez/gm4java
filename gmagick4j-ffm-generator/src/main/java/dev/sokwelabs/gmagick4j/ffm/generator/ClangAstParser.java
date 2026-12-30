@@ -25,6 +25,7 @@ import dev.sokwelabs.gmagick4j.ffm.generator.CModel.ParsedHeaderApi;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -336,7 +337,7 @@ public final class ClangAstParser {
                 result.add((Map<String, @Nullable Object>) map);
             }
         }
-        return result;
+        return Collections.unmodifiableList(result);
     }
 
     private static @Nullable String asString(@Nullable Object value) {

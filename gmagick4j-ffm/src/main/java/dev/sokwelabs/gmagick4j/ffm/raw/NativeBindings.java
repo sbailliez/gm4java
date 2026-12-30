@@ -291,7 +291,7 @@ public final class NativeBindings {
         }
     }
 
-    private static SymbolLookup loadLibrary(
+    static SymbolLookup loadLibrary(
             String sysProp, String envVar, List<String> candidates, String fallbackName) {
         Arena global = Arena.global();
         String propPath = System.getProperty(sysProp);

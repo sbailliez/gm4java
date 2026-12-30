@@ -16,6 +16,10 @@
     <name>gmagick4j-benchmarks</name>
     <description>JMH benchmark suite comparing GMClient (batch and streaming) against GMFfm (libGraphicsMagickWand FFM) and optional vips-ffm</description>
 
+    <properties>
+        <maven.deploy.skip>true</maven.deploy.skip>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>dev.sokwelabs</groupId>

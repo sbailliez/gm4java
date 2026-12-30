@@ -17,6 +17,8 @@
     <description>Java 25 FFM bindings for libGraphicsMagickWand with Arena-scoped resource management</description>
 
     <properties>
+        <!-- Each native call gives a "restricted" warning -->
+        <javac.lint>all,-serial,-restricted</javac.lint>
         <gmagick4j.ffm.requireNative>false</gmagick4j.ffm.requireNative>
     </properties>
 
@@ -66,13 +68,6 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
-                <configuration>
-                    <archive>
-                        <manifestEntries>
-                            <Automatic-Module-Name>dev.sokwelabs.gmagick4j.ffm</Automatic-Module-Name>
-                        </manifestEntries>
-                    </archive>
-                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.jacoco</groupId>
@@ -95,12 +90,12 @@
                                         <limit>
                                             <counter>LINE</counter>
                                             <value>COVEREDRATIO</value>
-                                            <minimum>0.85</minimum>
+                                            <minimum>0.90</minimum>
                                         </limit>
                                         <limit>
                                             <counter>BRANCH</counter>
                                             <value>COVEREDRATIO</value>
-                                            <minimum>0.70</minimum>
+                                            <minimum>0.72</minimum>
                                         </limit>
                                     </limits>
                                 </rule>

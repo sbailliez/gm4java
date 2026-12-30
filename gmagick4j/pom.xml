@@ -16,6 +16,12 @@
     <name>gmagick4j</name>
     <description>GraphicsMagick interactive mode Java integration</description>
 
+    <properties>
+        <pitest.skip>false</pitest.skip>
+        <pitest.classes>dev.sokwelabs.gmagick4j.engine.support.BatchCommand</pitest.classes>
+        <pitest.tests>dev.sokwelabs.gmagick4j.engine.support.BatchCommandTest</pitest.tests>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>dev.sokwelabs</groupId>

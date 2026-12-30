@@ -363,7 +363,7 @@ Every `MagickWand`, `PixelWand`, and `DrawingWand` is deterministically bound to
 
 ### Regenerating Bindings (`gmagick4j-ffm-generator`)
 
-The generated layers (`dev.sokwelabs.gmagick4j.ffm.raw`, `dev.sokwelabs.gmagick4j.ffm.enums`, and `*Base` classes in `dev.sokwelabs.gmagick4j.ffm.wand`) are committed to the repository so normal builds do not require `clang` or `jextract`. To upgrade GraphicsMagick versions or promote additional Wand functions from `wand-api-manifest.json` into fluent wrapper methods:
+The generated layers (`dev.sokwelabs.gmagick4j.ffm.raw`, `dev.sokwelabs.gmagick4j.ffm.enums`, and `*Base` classes in `dev.sokwelabs.gmagick4j.ffm.wand`) are committed to the repository so normal builds do not require `clang` or `jextract`. On the module path, the `raw` package is not exported. To upgrade GraphicsMagick versions or promote additional Wand functions from `wand-api-manifest.json` into fluent wrapper methods:
 
 ```bash
 ./gmagick4j-ffm-generator/regenerate.sh           # local clang + GM headers
