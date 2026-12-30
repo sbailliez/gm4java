@@ -4,13 +4,13 @@ Instructions, architecture boundaries, quality gates, and lessons learned for wo
 
 ## Project Overview & Module Boundaries
 
-Java 25 multi-module Maven reactor (`io.github.sokwelabs:gmagick4j-parent:2.0.0-SNAPSHOT`):
+Java 25 multi-module Maven reactor (`dev.sokwelabs:gmagick4j-parent:2.0.0-SNAPSHOT`):
 
 | Module | Artifact / Role | Dependency Rules |
 |---|---|---|
-| `gmagick4j-client` | Modern standalone Java 25 client (`io.github.sokwelabs.gmagick4j.client`) | **Zero third-party runtime deps** — only compile-time `org.jspecify:jspecify` and JDK `System.Logger`. Never pull in `commons-pool2`, `slf4j-api`, or `im4java`. |
-| `gmagick4j` | gm4java 1.x API under new package names (`io.github.sokwelabs.gmagick4j.engine.*`, `io.github.sokwelabs.gmagick4j.engine.support.*`, optional `provided` `io.github.sokwelabs.gmagick4j.im4java.*`) | Preserve the gm4java 1.x classes and methods, Apache Commons Pool 2, and `provided` `im4java`. |
-| `gmagick4j-ffm` | In-process Java 25 FFM bindings to `libGraphicsMagickWand` (`io.github.sokwelabs.gmagick4j.ffm`) | Depends only on `gmagick4j-client` + JDK 25 FFM. |
+| `gmagick4j-client` | Modern standalone Java 25 client (`dev.sokwelabs.gmagick4j.client`) | **Zero third-party runtime deps** — only compile-time `org.jspecify:jspecify` and JDK `System.Logger`. Never pull in `commons-pool2`, `slf4j-api`, or `im4java`. |
+| `gmagick4j` | gm4java 1.x API under new package names (`dev.sokwelabs.gmagick4j.engine.*`, `dev.sokwelabs.gmagick4j.engine.support.*`, optional `provided` `dev.sokwelabs.gmagick4j.im4java.*`) | Preserve the gm4java 1.x classes and methods, Apache Commons Pool 2, and `provided` `im4java`. |
+| `gmagick4j-ffm` | In-process Java 25 FFM bindings to `libGraphicsMagickWand` (`dev.sokwelabs.gmagick4j.ffm`) | Depends only on `gmagick4j-client` + JDK 25 FFM. |
 | `gmagick4j-ffm-generator` | Build-time Clang JSON AST code generator for `gmagick4j-ffm` | **Zero third-party runtime deps**. |
 | `gmagick4j-benchmarks` | Leaf JMH benchmark suite comparing `GMClient`, `GMFfm`, and optional `vips-ffm` | Nothing may depend on this module. Keep optional third-party engines isolated in separate benchmark classes so GM-only runs and CI never need `libvips`. |
 
@@ -34,19 +34,19 @@ mvn -B verify -Psoak -Dgmagick4j.ffm.requireNative=true
 mvn -pl gmagick4j-benchmarks -am package -DskipTests
 java --enable-native-access=ALL-UNNAMED \
   -cp "gmagick4j-benchmarks/target/classes:$(cat gmagick4j-benchmarks/target/runtime.classpath)" \
-  io.github.sokwelabs.gmagick4j.benchmarks.BenchmarkRunner --quick
+  dev.sokwelabs.gmagick4j.benchmarks.BenchmarkRunner --quick
 ```
 
 Supported `BenchmarkRunner` modes: `--quick` (GM-only, no `libvips` required), `--quick-vips` (or `--quick --with-vips`), `--vips-only`, or standard JMH CLI arguments (e.g. `IdentifyBenchmark -f 1 -wi 2 -i 3`).
 
-Note on native access: running `gmagick4j-ffm` requires `--enable-native-access=io.github.sokwelabs.gmagick4j.ffm` (or `--enable-native-access=ALL-UNNAMED` on the classpath).
+Note on native access: running `gmagick4j-ffm` requires `--enable-native-access=dev.sokwelabs.gmagick4j.ffm` (or `--enable-native-access=ALL-UNNAMED` on the classpath).
 
 ## Quality Gates
 
 Every change must satisfy all reactor gates:
 
 - **Java 25** (`maven.compiler.release=25`) with `-Xlint:all,-serial`.
-- **Null safety**: JSpecify `@NullMarked` on every package (`package-info.java`), enforced via Error Prone + NullAway at `ERROR` (`AnnotatedPackages=io.github.sokwelabs.gmagick4j`, `JSpecifyMode=true`).
+- **Null safety**: JSpecify `@NullMarked` on every package (`package-info.java`), enforced via Error Prone + NullAway at `ERROR` (`AnnotatedPackages=dev.sokwelabs.gmagick4j`, `JSpecifyMode=true`).
 - **Checkstyle** (`checkstyle-config.xml`): **0 violations** — max line length `128`, UTF-8, LF ending with final newline, no trailing whitespace, no tabs, no star/unused/redundant imports, no magic numbers, Javadoc on packages/types/public-protected fields, `FinalClass`, `HideUtilityClassConstructor`, `MissingSwitchDefault`, no `TODO` comments.
 - **Javadoc**: `doclint=all,-missing` must pass during `package`.
 - **Coverage (JaCoCo)**: `>= 90%` line and `>= 80%` branch per bundle (`gmagick4j-benchmarks` skips the check).
@@ -76,7 +76,7 @@ Every change must satisfy all reactor gates:
 - **DO** compare `MagickLibVersion` (the number from `GetMagickVersion`), not the version text, in `NativeBindings`. Debian ships a `1.4 snapshot` that is older than 1.3.47. Raise `MIN_VERSION` and `MIN_LIB_VERSION` when regenerated bindings use a newer function.
 - **DO** change the GraphicsMagick version of CI in `.github/actions/graphicsmagick/build.sh` (version and SHA-256). The cache key follows that file.
 - **DO** keep support for `--enable-symbol-prefix` (`Gm*`-prefixed symbols) and macOS/Linux/Windows library search paths in `NativeBindings`.
-- **DON'T** hand-edit generated files under `io.github.sokwelabs.gmagick4j.ffm.raw`, `io.github.sokwelabs.gmagick4j.ffm.enums`, or `*WandBase`. Modify `gmagick4j-ffm-generator` or `wand-api-manifest.json` and run `regenerate.sh`.
+- **DON'T** hand-edit generated files under `dev.sokwelabs.gmagick4j.ffm.raw`, `dev.sokwelabs.gmagick4j.ffm.enums`, or `*WandBase`. Modify `gmagick4j-ffm-generator` or `wand-api-manifest.json` and run `regenerate.sh`.
 - **DO** note the Wand API gap: `wand/magick_wand.h` has `MagickPingImage` for file paths, not `MagickPingImageBlob` for `byte[]` (hence `GMFfm.identify(byte[])` decodes). Do not work around this by coupling FFM to unstable MagickCore `Image` struct offsets.
 
 ### JVM Memory & I/O Hygiene

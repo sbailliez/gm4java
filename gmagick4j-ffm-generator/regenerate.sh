@@ -26,7 +26,7 @@ if [[ "${1:-}" == "--docker" ]]; then
         -v "${HOME}/.m2:/tmp/m2" \
         -e MAVEN_CONFIG=/tmp/m2 \
         gmagick4j-ffm-generator \
-        bash -c "mvn -Dmaven.repo.local=/tmp/m2/repository -q -pl gmagick4j-ffm-generator compile && java -cp gmagick4j-ffm-generator/target/classes io.github.sokwelabs.gmagick4j.ffm.generator.GeneratorMain --include-dir /usr/include/GraphicsMagick --output gmagick4j-ffm/src/main/java"
+        bash -c "mvn -Dmaven.repo.local=/tmp/m2/repository -q -pl gmagick4j-ffm-generator compile && java -cp gmagick4j-ffm-generator/target/classes dev.sokwelabs.gmagick4j.ffm.generator.GeneratorMain --include-dir /usr/include/GraphicsMagick --output gmagick4j-ffm/src/main/java"
 fi
 
 if [[ -z "${INCLUDE_DIR}" ]]; then
@@ -36,6 +36,6 @@ fi
 
 mvn -f "${REPO_ROOT}/pom.xml" -q -pl gmagick4j-ffm-generator compile
 java -cp "${REPO_ROOT}/gmagick4j-ffm-generator/target/classes" \
-    io.github.sokwelabs.gmagick4j.ffm.generator.GeneratorMain \
+    dev.sokwelabs.gmagick4j.ffm.generator.GeneratorMain \
     --include-dir "${INCLUDE_DIR}" \
     --output "${REPO_ROOT}/gmagick4j-ffm/src/main/java"
