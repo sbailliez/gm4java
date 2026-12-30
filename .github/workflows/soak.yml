@@ -5,9 +5,13 @@ on:
   schedule:
     - cron: '0 6 * * 0'
 
+permissions:
+  contents: read
+
 jobs:
   soak:
     runs-on: ubuntu-26.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
 
@@ -22,4 +26,4 @@ jobs:
         uses: ./.github/actions/graphicsmagick
 
       - name: Run full build with soak and leak test suites
-        run: mvn -B verify -Psoak -Dgmagick4j.ffm.requireNative=true
+        run: ./mvnw -B verify -Psoak -Dgmagick4j.ffm.requireNative=true

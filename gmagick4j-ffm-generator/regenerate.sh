@@ -34,7 +34,7 @@ if [[ -z "${INCLUDE_DIR}" ]]; then
     exit 1
 fi
 
-mvn -f "${REPO_ROOT}/pom.xml" -q -pl gmagick4j-ffm-generator compile
+"${REPO_ROOT}/mvnw" -f "${REPO_ROOT}/pom.xml" -q -pl gmagick4j-ffm-generator compile
 java -cp "${REPO_ROOT}/gmagick4j-ffm-generator/target/classes" \
     dev.sokwelabs.gmagick4j.ffm.generator.GeneratorMain \
     --include-dir "${INCLUDE_DIR}" \
