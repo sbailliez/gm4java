@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Builds GraphicsMagick from the release archive into the directory given as the first argument.
+# Builds a GraphicsMagick release. Usage: build.sh <version> <install directory>
 set -euo pipefail
 
-VERSION=1.3.50
-SHA256=86d0e17c428ca8fbd7a313879831a2d3cd8f62ff436ab906fdec0b9b83a13d8f
+VERSION="$1"
+PREFIX="$2"
 
-PREFIX="$1"
+case "${VERSION}" in
+    1.3.47) SHA256=95fb682dab0206a9db168d065963f4ffdf5a60b0b2a375aca1f4492fb18d0627 ;;
+    1.3.50) SHA256=86d0e17c428ca8fbd7a313879831a2d3cd8f62ff436ab906fdec0b9b83a13d8f ;;
+    *) echo "No SHA-256 for GraphicsMagick ${VERSION}" >&2; exit 1 ;;
+esac
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 cd "${WORK}"
