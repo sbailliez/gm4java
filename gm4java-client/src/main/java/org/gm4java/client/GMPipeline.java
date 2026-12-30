@@ -121,6 +121,7 @@ public final class GMPipeline {
             }
         }
         cmd.add(GMRecipe.formatInputArg(inputFormat, source.toString(), singleFrameOnly));
+        cmd.addAll(GMRecipe.inputNormalization(inputFormat));
 
         int writesSeen = 0;
         int totalWrites = outputs.size();

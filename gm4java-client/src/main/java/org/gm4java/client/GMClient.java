@@ -15,12 +15,16 @@
  */
 package org.gm4java.client;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.ByteArrayInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -29,6 +33,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -39,13 +44,16 @@ import java.util.regex.Pattern;
  *   <li>A zero-dependency RSS-aware bulkhead pool (separate fast lane for {@code identify} and slow lane for
  *       transforms)</li>
  *   <li>Single-decode multi-output {@link GMPipeline} execution</li>
- *   <li>Zero-temp-file streaming pipe execution for {@code byte[]} and {@link InputStream}/{@link OutputStream}</li>
+ *   <li>Streaming pipe execution for {@code byte[]} and {@link InputStream}/{@link OutputStream}, with a temporary
+ *       input file only for HEIF and AVIF</li>
  *   <li>Pure-Java magic-byte input sniffing ({@link ImageSniffer}) and automatic JPEG shrink-on-load hints</li>
  *   <li>Immutable reusable {@link GMRecipe} values, typed {@link ImageMetadata}, and sealed {@link GMResult}</li>
  * </ul>
  */
 public final class GMClient implements AutoCloseable {
 
+    private static final String SPOOL_PREFIX = "gm4java-";
+    private static final String SPOOL_TIMEOUT_MESSAGE = "Reading the image stream timed out after ";
     private static final int MAX_VERSION_BYTES = 4096;
     private static final long VERSION_TIMEOUT_SECONDS = 10L;
     private static final Pattern VERSION_LINE_PATTERN = Pattern.compile("^GraphicsMagick\\s+(\\S+)");
@@ -223,7 +231,7 @@ public final class GMClient implements AutoCloseable {
     }
 
     /**
-     * Identifies an in-memory image using zero-temp-file streaming pipes.
+     * Identifies an in-memory image using streaming pipes (HEIF and AVIF input goes through a temporary file).
      *
      * @param input
      *            raw image bytes
@@ -235,7 +243,8 @@ public final class GMClient implements AutoCloseable {
     }
 
     /**
-     * Identifies a streamed image using zero-temp-file pipes after sniffing the first 64 bytes.
+     * Identifies a streamed image using pipes after sniffing the first
+     * {@link ImageSniffer#HEADER_BYTES} bytes.
      *
      * @param input
      *            image input stream (caller retains close responsibility)
@@ -254,9 +263,11 @@ public final class GMClient implements AutoCloseable {
                 return new GMResult.InvalidImage<>(
                         "Rejected unsupported or unsafe image format: " + sniffed.format(), null);
             }
-            String inSpec = sniffed.format().gmPrefix().map(p -> p + ":-").orElse("-");
-            List<String> cmd = List.of("identify", "-ping", "-format", ImageMetadata.IDENTIFY_FORMAT, inSpec);
-            GMResult<byte[]> raw = streaming.executeToBytes(cmd, sniffed.replay(), config.fastLaneTimeout());
+            GMResult<byte[]> raw = withSource(sniffed, config.fastLaneTimeout(), (source, stdin, timeout) ->
+                    streaming.executeToBytes(
+                            List.of("identify", "-ping", "-format", ImageMetadata.IDENTIFY_FORMAT,
+                                    GMRecipe.formatInputArg(sniffed.format(), source, false)),
+                            stdin, timeout));
             return parseMetadata(switch (raw) {
                 case GMResult.Ok<byte[]>(byte[] bytes) -> new GMResult.Ok<>(new String(bytes, StandardCharsets.UTF_8));
                 case GMResult.InvalidImage<byte[]>(String m, Throwable c) -> new GMResult.InvalidImage<>(m, c);
@@ -306,7 +317,7 @@ public final class GMClient implements AutoCloseable {
     }
 
     /**
-     * Transforms an in-memory image using zero-temp-file streaming pipes.
+     * Transforms an in-memory image using streaming pipes (HEIF and AVIF input goes through a temporary file).
      *
      * @param input
      *            source image bytes
@@ -333,16 +344,15 @@ public final class GMClient implements AutoCloseable {
             if (outFormat == null) {
                 return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
             }
-            String inSpec = GMRecipe.formatInputArg(sniffed.format(), "-", recipe.singleFrameOnly());
-            String outSpec = GMRecipe.formatOutputArg(outFormat, "-");
-            List<String> cmd = buildRecipeCommand(sniffed.format(), inSpec, outSpec, recipe);
-            Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
-            return streaming.executeToBytes(cmd, sniffed.replay(), timeout);
+            return withSource(sniffed, recipe.timeout().orElse(config.slowLaneTimeout()), (source, stdin, timeout) ->
+                    streaming.executeToBytes(
+                            buildStreamCommand(sniffed.format(), source, outFormat, recipe), stdin, timeout));
         });
     }
 
     /**
-     * Transforms a streamed image directly to an output stream using zero-temp-file pipes.
+     * Transforms a streamed image directly to an output stream using pipes (HEIF and AVIF input goes through a
+     * temporary file).
      *
      * @param input
      *            source image stream (caller retains close responsibility)
@@ -372,11 +382,9 @@ public final class GMClient implements AutoCloseable {
             if (outFormat == null) {
                 return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
             }
-            String inSpec = GMRecipe.formatInputArg(sniffed.format(), "-", recipe.singleFrameOnly());
-            String outSpec = GMRecipe.formatOutputArg(outFormat, "-");
-            List<String> cmd = buildRecipeCommand(sniffed.format(), inSpec, outSpec, recipe);
-            Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
-            return streaming.executeToStream(cmd, sniffed.replay(), output, timeout);
+            return withSource(sniffed, recipe.timeout().orElse(config.slowLaneTimeout()), (source, stdin, timeout) ->
+                    streaming.executeToStream(
+                            buildStreamCommand(sniffed.format(), source, outFormat, recipe), stdin, output, timeout));
         });
     }
 
@@ -465,6 +473,18 @@ public final class GMClient implements AutoCloseable {
         slowLane.close();
     }
 
+    private static List<String> buildStreamCommand(
+            ImageFormat inputFormat,
+            String source,
+            ImageFormat outputFormat,
+            GMRecipe recipe) {
+        return buildRecipeCommand(
+                inputFormat,
+                GMRecipe.formatInputArg(inputFormat, source, recipe.singleFrameOnly()),
+                GMRecipe.formatOutputArg(outputFormat, "-"),
+                recipe);
+    }
+
     private static List<String> buildRecipeCommand(
             ImageFormat inputFormat,
             String inputArg,
@@ -477,6 +497,7 @@ public final class GMClient implements AutoCloseable {
             cmd.add(hint);
         });
         cmd.add(inputArg);
+        cmd.addAll(GMRecipe.inputNormalization(inputFormat));
         cmd.addAll(recipe.operations());
         cmd.add(outputArg);
         return List.copyOf(cmd);
@@ -509,6 +530,88 @@ public final class GMClient implements AutoCloseable {
     }
 
     private record SniffedStream(ImageFormat format, InputStream replay) {
+    }
+
+    @FunctionalInterface
+    private interface SourceAction<T> {
+        GMResult<T> run(String source, InputStream stdin, Duration timeout);
+    }
+
+    /**
+     * Runs {@code action} with standard input as its source, or with a temporary file for a HEIF container, which some
+     * versions of GraphicsMagick cannot read from standard input. The copy to the file counts in {@code timeout}.
+     */
+    private <T> GMResult<T> withSource(SniffedStream sniffed, Duration timeout, SourceAction<T> action) {
+        if (!sniffed.format().isHeifContainer()) {
+            return action.run("-", sniffed.replay(), timeout);
+        }
+        long start = System.nanoTime();
+        Path file;
+        try {
+            file = createSpoolFile();
+        } catch (IOException e) {
+            return new GMResult.Failed<>("Unable to create a temporary file for the image", e);
+        }
+        try {
+            Optional<GMResult<T>> failure = spool(sniffed.replay(), file, timeout);
+            if (failure.isPresent()) {
+                return failure.get();
+            }
+            Duration remaining = timeout;
+            if (timeout.isPositive()) {
+                remaining = timeout.minusNanos(System.nanoTime() - start);
+                if (!remaining.isPositive()) {
+                    return new GMResult.TimedOut<>(timeout, SPOOL_TIMEOUT_MESSAGE + timeout);
+                }
+            }
+            return action.run(file.toString(), InputStream.nullInputStream(), remaining);
+        } finally {
+            deleteSpoolFile(file);
+        }
+    }
+
+    private Path createSpoolFile() throws IOException {
+        String directory = config.environment().get("MAGICK_TMPDIR");
+        return directory == null
+                ? Files.createTempFile(SPOOL_PREFIX, null)
+                : Files.createTempFile(Path.of(directory), SPOOL_PREFIX, null);
+    }
+
+    private static void deleteSpoolFile(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            System.getLogger(GMClient.class.getName())
+                    .log(System.Logger.Level.WARNING, "Unable to delete temporary file " + file, e);
+        }
+    }
+
+    /** Copies on a virtual thread, so a stalled {@code input} cannot hold the caller. Returns the failure, if any. */
+    private static <T> Optional<GMResult<T>> spool(InputStream input, Path file, Duration timeout) {
+        AtomicReference<@Nullable IOException> error = new AtomicReference<>();
+        Thread copier = Thread.ofVirtual().name("gm4java-spool").start(() -> {
+            try (OutputStream out = new FileOutputStream(file.toFile())) {
+                input.transferTo(out);
+            } catch (IOException e) {
+                error.set(e);
+            }
+        });
+        try {
+            if (!timeout.isPositive()) {
+                copier.join();
+            } else if (!copier.join(timeout)) {
+                copier.interrupt();
+                return Optional.of(new GMResult.TimedOut<>(timeout, SPOOL_TIMEOUT_MESSAGE + timeout));
+            }
+        } catch (InterruptedException e) {
+            copier.interrupt();
+            Thread.currentThread().interrupt();
+            return Optional.of(new GMResult.Failed<>("Interrupted copying the image stream", e));
+        }
+        IOException failure = error.get();
+        return failure == null
+                ? Optional.empty()
+                : Optional.of(new GMResult.InvalidImage<>("Unable to read image stream", failure));
     }
 
     private static SniffedStream sniffAndReplay(InputStream input) throws IOException {

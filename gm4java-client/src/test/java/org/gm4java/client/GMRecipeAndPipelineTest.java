@@ -241,6 +241,10 @@ class GMRecipeAndPipelineTest {
         assertThat(pingRotated.orientedWidth()).isEqualTo(3000);
         assertThat(pingRotated.orientedHeight()).isEqualTo(4000);
 
+        ImageMetadata pingHeif = ImageMetadata.parse("3000\n4000\nHEIC\n1\nORIENT=6\n");
+        assertThat(pingHeif.orientation()).isEqualTo(ImageOrientation.TOP_LEFT);
+        assertThat(pingHeif.orientedWidth()).isEqualTo(3000);
+
         ImageMetadata pingNormal = ImageMetadata.parse("4000\n3000\nPNG\n1\nORIENT=\n");
         assertThat(pingNormal.imageClass()).isEmpty();
         assertThat(pingNormal.orientation()).isEqualTo(ImageOrientation.UNDEFINED);

@@ -58,7 +58,10 @@ Every change must satisfy all reactor gates:
 - **DO** use per-process random `-pass`/`-fail` sentinels in `gm batch` so command output containing `OK`/`NG` can never desynchronize pooled workers.
 - **DON'T** put `%r`, `%k`, `%q`, or `%A` in `identify -ping -format`. In GraphicsMagick, requesting any of those four specifiers silently disables `-ping` and triggers a full pixel cache allocation and decode (300–400× slower on 12 MP images). Keep default probes limited to ping-safe specifiers (`%w`, `%h`, `%m`, `%n`, `%[EXIF:Orientation]`).
 - **DO** validate the 4096-byte UTF-8 `gm batch` buffer limit and reject unbalanced quotes, control characters, blank/comment lines, and `set` built-ins before sending commands.
-- **DO** run `ImageSniffer` magic-byte checks before invoking GraphicsMagick (including the ISOBMFF box-size header check against EPT/FIG polyglots), pin input decoders with `<prefix>:/abs/path`, and default single-frame operations to `[0]`.
+- **DO** run `ImageSniffer` magic-byte checks before invoking GraphicsMagick (including the ISOBMFF box-size header check against EPT/FIG polyglots, and the compatible brands after `mif1`/`msf1`, which tell AVIF from HEIF), pin input decoders with `<prefix>:/abs/path`, and default single-frame operations to `[0]`.
+- **DO** name the limit variables `MAGICK_LIMIT_<RESOURCE>`. `MAGICK_<RESOURCE>_LIMIT` is ImageMagick syntax, and GraphicsMagick ignores it without an error. Prove a limit with a real `gm`, not only with the environment map.
+- **DO** put `-orient TopLeft` directly after a HEIF or AVIF input. The decoder applies the container rotation, but the EXIF orientation stays, so `-auto-orient` or a viewer turns the image again.
+- **DON'T** send HEIF or AVIF through stdin: GraphicsMagick 1.3.50 fails with `Memory allocation failed (-)`. Use a temporary file.
 - **DO** default `OMP_NUM_THREADS=1` to avoid OpenMP thread oversubscription under concurrent callers.
 - **DO** locate the `gm` executable by inspecting `PATH` and standard install directories directly — **DON'T** spawn `ProcessBuilder(path).start()` probes that leak un-reaped processes or open streams.
 

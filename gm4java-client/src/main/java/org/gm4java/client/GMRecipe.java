@@ -123,6 +123,15 @@ public final class GMRecipe {
         return singleFrameOnly ? prefix + path + "[0]" : prefix + path;
     }
 
+    /**
+     * Returns the operations to put directly after the input. The pixels of a HEIF container are upright after the
+     * decode, so its EXIF orientation is reset. Otherwise {@code -auto-orient}, or a viewer of the output, turns the
+     * image a second time.
+     */
+    static List<String> inputNormalization(ImageFormat inputFormat) {
+        return inputFormat.isHeifContainer() ? List.of("-orient", "TopLeft") : List.of();
+    }
+
     static String formatOutputArg(@Nullable ImageFormat format, String path) {
         if (format == null) {
             return path;

@@ -76,6 +76,17 @@ public enum ImageFormat {
     }
 
     /**
+     * Returns whether this format is stored in a HEIF container ({@link #HEIF} or {@link #AVIF}). GraphicsMagick
+     * applies the rotation of the container when it decodes these files, but keeps the EXIF orientation that
+     * describes the same rotation. It also cannot read them from standard input in some versions.
+     *
+     * @return {@code true} for {@link #HEIF} and {@link #AVIF}
+     */
+    public boolean isHeifContainer() {
+        return this == HEIF || this == AVIF;
+    }
+
+    /**
      * Returns the GraphicsMagick format specifier prefix (for example {@code "jpeg"} or {@code "png"}).
      *
      * @return the prefix, or {@link Optional#empty()} for non-raster or unknown formats

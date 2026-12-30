@@ -32,9 +32,12 @@ import org.gm4java.ffm.enums.ResourceType;
 import org.gm4java.ffm.wand.DrawingWand;
 import org.gm4java.ffm.wand.MagickWand;
 import org.gm4java.ffm.wand.PixelWand;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.imageio.ImageIO;
 import java.awt.Color;
@@ -42,10 +45,12 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.foreign.Arena;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -103,6 +108,40 @@ class MagickWandIntegrationTest {
             assertThat(session.arena().scope().isAlive()).isTrue();
         });
         assertThat(GMFfm.activeSessionCount()).isEqualTo(0);
+    }
+
+    /** The fixtures store a rotation in the container and EXIF orientation 6. Upright, they are 64x96. */
+    @ParameterizedTest
+    @ValueSource(strings = {"rotated.avif", "rotated.heic"})
+    void heifPixelsAreUprightAndSaySo(String name, @TempDir Path tempDir) throws IOException {
+        byte[] bytes;
+        try (InputStream in = getClass().getResourceAsStream("/" + name)) {
+            assertThat(in).isNotNull();
+            bytes = in.readAllBytes();
+        }
+        Path file = Files.write(tempDir.resolve(name), bytes);
+        GMFfm.runVoid(session -> {
+            MagickWand wand;
+            try {
+                wand = session.readBytes(bytes);
+            } catch (GMFfmException e) {
+                Assumptions.abort("GraphicsMagick cannot decode " + name + ": " + e.getMessage());
+                return;
+            }
+            for (ImageMetadata meta : List.of(
+                    wand.identifyMetadata(), session.identify(bytes), session.identify(file),
+                    session.readFile(file).identifyMetadata())) {
+                assertThat(meta.orientedWidth()).isEqualTo(64);
+                assertThat(meta.orientedHeight()).isEqualTo(96);
+            }
+            ImageMetadata jpeg = session.identify(
+                    wand.autoOrient(wand.getImageOrientation()).writeBytes("JPEG"));
+            assertThat(jpeg.width()).isEqualTo(64);
+            assertThat(jpeg.height()).isEqualTo(96);
+            assertThat(jpeg.orientation()).isIn(ImageOrientation.TOP_LEFT, ImageOrientation.UNDEFINED);
+            ImageMetadata plain = session.identify(session.readBytes(bytes).writeBytes("JPEG"));
+            assertThat(plain.orientation()).isIn(ImageOrientation.TOP_LEFT, ImageOrientation.UNDEFINED);
+        });
     }
 
     @Test

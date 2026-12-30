@@ -153,7 +153,7 @@ public final class MagickWand extends MagickWandBase {
         try (Arena scratch = Arena.ofConfined()) {
             checkPass(MagickWandRaw.magickReadImage(handle, scratch.allocateFrom(validated)), "MagickReadImage");
         }
-        return this;
+        return normalizeHeifOrientation();
     }
 
     /**
@@ -169,7 +169,7 @@ public final class MagickWand extends MagickWandBase {
         try (Arena scratch = Arena.ofConfined()) {
             checkPass(MagickWandRaw.magickPingImage(handle, scratch.allocateFrom(validated)), "MagickPingImage");
         }
-        return this;
+        return normalizeHeifOrientation();
     }
 
     /**
@@ -190,7 +190,7 @@ public final class MagickWand extends MagickWandBase {
         try (Arena scratch = Arena.ofConfined()) {
             checkPass(MagickWandRaw.magickPingImage(handle, scratch.allocateFrom(pinned)), "MagickPingImage");
         }
-        return this;
+        return normalizeHeifOrientation();
     }
 
     /**
@@ -224,6 +224,18 @@ public final class MagickWand extends MagickWandBase {
             checkPass(
                     MagickWandRaw.magickReadImageBlob(handle, nativeBytes, bytes.length),
                     "MagickReadImageBlob");
+        }
+        return normalizeHeifOrientation();
+    }
+
+    /**
+     * Resets the orientation of a HEIF or AVIF image. Its pixels are upright after the decode, but GraphicsMagick keeps
+     * the EXIF orientation that describes the rotation it already applied.
+     */
+    private MagickWand normalizeHeifOrientation() {
+        if (ImageFormat.fromGmName(getImageFormat()).isHeifContainer()
+                && getImageOrientation() != OrientationType.UNDEFINED) {
+            setImageOrientation(OrientationType.TOP_LEFT);
         }
         return this;
     }

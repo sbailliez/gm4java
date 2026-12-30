@@ -25,7 +25,7 @@ This repository publishes Maven artifacts under `com.sharneng:gm4java-parent`:
 - **Reliability, Resource Limits & Operability**:
   - Enforced per-command timeouts (`commandTimeout` and per-command `timeout(Duration)` overrides) with typed `GMTimeoutException` / `GMOutputLimitExceededException` failures and deadlock-free process tree termination on virtual threads.
   - Process recycling by usage count (`evictAfterNumberOfUse`) and wall-clock age (`maxConnectionLifetime`), graceful `gm batch` `exit` teardown on healthy idle/recycled processes, plus `Cleaner`-based leak reclamation for unclosed `GMConnection` wrappers.
-  - GraphicsMagick environment and resource limit forwarding (`OMP_NUM_THREADS`, `MAGICK_TMPDIR`, `MAGICK_MEMORY_LIMIT`, `MAGICK_MAP_LIMIT`, `MAGICK_DISK_LIMIT`, `MAGICK_PIXELS_LIMIT`, `MAGICK_WIDTH_LIMIT`, `MAGICK_HEIGHT_LIMIT`).
+  - GraphicsMagick environment and resource limit forwarding (`OMP_NUM_THREADS`, `MAGICK_TMPDIR`, `MAGICK_LIMIT_MEMORY`, `MAGICK_LIMIT_MAP`, `MAGICK_LIMIT_DISK`, `MAGICK_LIMIT_PIXELS`, `MAGICK_LIMIT_WIDTH`, `MAGICK_LIMIT_HEIGHT`).
   - Operational helpers: `GMService.findExecutable(...)`, `GMExecutionListener` telemetry callbacks, `preparePool()`, lightweight `ping`-based `isHealthy()`, `getGraphicsMagickVersion()`, and `getPoolStats()` (`PoolStats`).
 - **Quality Gates & CI**: Compile-time null safety via JSpecify `@NullMarked` verified with Error Prone and NullAway, Checkstyle, JaCoCo coverage gates (`>= 90%` line, `>= 80%` branch), real GraphicsMagick integration tests (`GMIntegrationTest`), GitHub Actions CI, and Dependabot.
 
@@ -92,7 +92,8 @@ For new Java 25 code, depend directly on `com.sharneng:gm4java-client` — zero 
 
 - **RSS-aware bulkhead worker pool**: separate fast lane (`identify`) and slow lane (transforms), `maxWorkerRssBytes` recycling (reading `/proc/<pid>/status` on Linux, `ps` fallback on macOS), use-count/lifetime recycling, and permit-bounded async virtual-thread warm-up.
 - **Single-decode multi-output pipelines (`GMPipeline` / `client.pipeline(source)...execute()`)**: decodes the source once and emits multiple variants via `-write` (3–5× faster variant generation).
-- **Zero-temp-file streaming pipes**: `byte[]` and `InputStream`/`OutputStream` overloads run `gm ... -` with virtual-thread stdin/stderr pumping and bounded stdout/stderr buffers.
+- **Streaming pipes**: `byte[]` and `InputStream`/`OutputStream` overloads run `gm ... -` with virtual-thread stdin/stderr pumping and bounded stdout/stderr buffers. No temporary file is used, except for HEIF and AVIF input, which some GraphicsMagick versions cannot read from stdin. That file goes to `tempDirectory` and is deleted after the command.
+- **HEIF and AVIF orientation**: GraphicsMagick applies the container rotation during the decode but keeps the EXIF orientation. The client resets it (`-orient TopLeft`), so the output is upright with or without `autoOrient()`. This needs the detected format, so `sniffInputs(false)` disables it for file paths. GraphicsMagick cannot write HEIF or AVIF: set `outputFormat`.
 - **Magic-byte pre-sniffer (`ImageSniffer`)**: rejects disguised SVG/PDF/PostScript/HTML/XML/MVG payloads before invoking `gm`, auto-prefixes `format:/path`, defaults single-frame ops to `[0]`, and injects `-size` shrink-on-load hints for JPEG downscales (both `resize(w, h)` and single-dimension `resizeWidth`/`resizeHeight`).
 - **EXIF orientation & typed metadata**: `ImageMetadata` parses `width`, `height`, `format`, `rawFormat`, `frames`, `imageClass`, `orientation` (`ImageOrientation`), `isAnimated()`, `orientedWidth()`, and `orientedHeight()`.
 - **Telemetry & executable discovery**: `ClientExecutionListener` callbacks on `FAST`, `SLOW`, and `STREAMING` lanes, plus zero-process `GMClient.findExecutable(...)`.
@@ -228,12 +229,12 @@ Extra environment variables configured on `GMConnectionPoolConfig` (or `SimpleGM
 | --- | --- | --- |
 | `openMpThreads(int)` | `OMP_NUM_THREADS` | Must be positive. Setting `1` is recommended for pooled services to avoid thread oversubscription across worker processes. |
 | `tempDirectory(Path)` | `MAGICK_TMPDIR` | Directory for GraphicsMagick temporary pixel-cache files. |
-| `memoryLimit(String)` | `MAGICK_MEMORY_LIMIT` | Memory limit specification (for example `"256MiB"`). |
-| `mapLimit(String)` | `MAGICK_MAP_LIMIT` | Memory-map limit specification (for example `"512MiB"`). |
-| `diskLimit(String)` | `MAGICK_DISK_LIMIT` | Disk cache limit specification (for example `"1GiB"`). |
-| `pixelsLimit(String)` | `MAGICK_PIXELS_LIMIT` | Pixel count limit specification (for example `"100MP"`). |
-| `widthLimit(String)` | `MAGICK_WIDTH_LIMIT` | Image width limit specification (for example `"10KP"`). |
-| `heightLimit(String)` | `MAGICK_HEIGHT_LIMIT` | Image height limit specification (for example `"10KP"`). |
+| `memoryLimit(String)` | `MAGICK_LIMIT_MEMORY` | Memory limit specification (for example `"256MiB"`). |
+| `mapLimit(String)` | `MAGICK_LIMIT_MAP` | Memory-map limit specification (for example `"512MiB"`). |
+| `diskLimit(String)` | `MAGICK_LIMIT_DISK` | Disk cache limit specification (for example `"1GiB"`). |
+| `pixelsLimit(String)` | `MAGICK_LIMIT_PIXELS` | Pixel count limit specification (for example `"100MP"`). |
+| `widthLimit(String)` | `MAGICK_LIMIT_WIDTH` | Image width limit specification (for example `"10KP"`). |
+| `heightLimit(String)` | `MAGICK_LIMIT_HEIGHT` | Image height limit specification (for example `"10KP"`). |
 | `environment(String, String)` | Custom | Adds or updates a single environment variable. |
 | `environment(Map<String, String>)` | Custom | On `Builder`, **merges** into existing variables without clearing previously set limits. On `GMConnectionPoolConfig` and `SimpleGMService`, `setEnvironment(Map)` **replaces** the map. |
 

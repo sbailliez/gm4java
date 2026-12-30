@@ -151,7 +151,11 @@ public record ImageMetadata(
                 }
             }
         }
-        return new ImageMetadata(
-                width, height, ImageFormat.fromGmName(rawFormat), rawFormat, frames, imageClass, orientation);
+        ImageFormat format = ImageFormat.fromGmName(rawFormat);
+        if (format.isHeifContainer() && orientation != ImageOrientation.UNDEFINED) {
+            // The dimensions already include the rotation. Some versions still report the EXIF orientation.
+            orientation = ImageOrientation.TOP_LEFT;
+        }
+        return new ImageMetadata(width, height, format, rawFormat, frames, imageClass, orientation);
     }
 }
