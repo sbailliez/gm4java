@@ -45,8 +45,6 @@ import java.util.stream.Stream;
  */
 final class BatchWorker {
 
-    static final int MAX_BATCH_COMMAND_BYTES = 4096;
-
     private static final System.Logger LOGGER = System.getLogger(BatchWorker.class.getName());
     private static final Cleaner CLEANER = Cleaner.create();
     private static final String PASS_PREFIX = "__GMAGICK4J_OK_";
@@ -54,17 +52,8 @@ final class BatchWorker {
     private static final String SENTINEL_SUFFIX = "__";
     private static final String EOL = System.lineSeparator();
     private static final int EOL_LEN = EOL.length();
-    private static final int EOL_UTF8_BYTES = EOL.getBytes(StandardCharsets.UTF_8).length;
     private static final int READ_BUFFER_SIZE = 8192;
     private static final int NORMAL_BUFFER_SIZE = 4096;
-    private static final int DEFAULT_CMD_CAPACITY = 128;
-    private static final char QUOTE = '"';
-
-    private static final int UTF8_1_BYTE_MAX = 0x7F;
-    private static final int UTF8_2_BYTE_MAX = 0x7FF;
-    private static final int UTF8_2_BYTES = 2;
-    private static final int UTF8_3_BYTES = 3;
-    private static final int UTF8_4_BYTES = 4;
 
     private static final int STATE_RUNNING = 0;
     private static final int STATE_COMPLETED = 1;
@@ -174,7 +163,7 @@ final class BatchWorker {
         Objects.requireNonNull(timeout, "timeout");
         String formatted;
         try {
-            formatted = formatCommandLine(command);
+            formatted = BatchCommand.format(command);
         } catch (IllegalArgumentException e) {
             return new GMResult.Failed<>(e.getMessage() != null ? e.getMessage() : "Invalid command", e);
         }
@@ -392,71 +381,6 @@ final class BatchWorker {
             lineBuf.setLength(0);
             lineBuf.trimToSize();
         }
-    }
-
-    static String formatCommandLine(List<String> command) {
-        if (command.isEmpty()) {
-            throw new IllegalArgumentException("Command must not be empty");
-        }
-        String first = command.getFirst();
-        if (first == null || first.isBlank()) {
-            throw new IllegalArgumentException("Command must not be blank");
-        }
-        if (first.trim().equalsIgnoreCase("set")) {
-            throw new IllegalArgumentException("Command 'set' is not permitted in batch mode");
-        }
-        StringBuilder line = new StringBuilder(DEFAULT_CMD_CAPACITY);
-        for (String arg : command) {
-            if (arg == null) {
-                throw new IllegalArgumentException("Command arguments must not contain null");
-            }
-            if (arg.indexOf('\0') >= 0) {
-                throw new IllegalArgumentException("Command arguments must not contain NUL characters");
-            }
-            line.append(' ').append(QUOTE);
-            int idx = arg.indexOf(QUOTE);
-            if (idx < 0) {
-                line.append(arg);
-            } else {
-                int start = 0;
-                do {
-                    line.append(arg, start, idx + 1).append(QUOTE);
-                    start = idx + 1;
-                    idx = arg.indexOf(QUOTE, start);
-                } while (idx >= 0);
-                if (start < arg.length()) {
-                    line.append(arg, start, arg.length());
-                }
-            }
-            line.append(QUOTE);
-        }
-        if (utf8ByteLength(line) + EOL_UTF8_BYTES > MAX_BATCH_COMMAND_BYTES) {
-            throw new IllegalArgumentException(
-                    "Serialized GraphicsMagick batch command exceeds maximum length of "
-                            + MAX_BATCH_COMMAND_BYTES + " UTF-8 bytes");
-        }
-        line.append(EOL);
-        return line.toString();
-    }
-
-    private static int utf8ByteLength(CharSequence sequence) {
-        int bytes = 0;
-        int len = sequence.length();
-        for (int i = 0; i < len; i++) {
-            char ch = sequence.charAt(i);
-            if (ch <= UTF8_1_BYTE_MAX) {
-                bytes++;
-            } else if (ch <= UTF8_2_BYTE_MAX) {
-                bytes += UTF8_2_BYTES;
-            } else if (Character.isHighSurrogate(ch) && i + 1 < len
-                    && Character.isLowSurrogate(sequence.charAt(i + 1))) {
-                bytes += UTF8_4_BYTES;
-                i++;
-            } else {
-                bytes += UTF8_3_BYTES;
-            }
-        }
-        return bytes;
     }
 
     static ScheduledFuture<?> scheduleDestroy(Duration timeout, Runnable action) {

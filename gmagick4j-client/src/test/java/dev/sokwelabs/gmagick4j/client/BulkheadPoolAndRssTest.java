@@ -16,7 +16,6 @@
 package dev.sokwelabs.gmagick4j.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -150,25 +149,6 @@ class BulkheadPoolAndRssTest {
         assertThat(closed.execute(List.of("ping"), Duration.ofSeconds(1)))
                 .isInstanceOf(GMResult.Failed.class);
         assertThat(closed.isHealthy(Duration.ofMillis(50))).isFalse();
-    }
-
-    @Test
-    void batchWorker_formatsQuotesAndValidatesUtf8LimitAndBuiltins() {
-        assertThat(BatchWorker.formatCommandLine(List.of("convert", "a\"b", "c.png")))
-                .isEqualTo(" \"convert\" \"a\"\"b\" \"c.png\"" + System.lineSeparator());
-        assertThat(BatchWorker.formatCommandLine(List.of("convert", "é", "中", "\uD83D\uDE00")))
-                .contains("é", "中", "\uD83D\uDE00");
-        assertThatThrownBy(() -> BatchWorker.formatCommandLine(List.of()))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> BatchWorker.formatCommandLine(List.of("   ")))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> BatchWorker.formatCommandLine(List.of("set", "-feedback", "off")))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> BatchWorker.formatCommandLine(List.of("convert", "a\0b")))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> BatchWorker.formatCommandLine(List.of("convert", "中".repeat(1400))))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("4096");
     }
 
     @Test

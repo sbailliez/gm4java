@@ -69,12 +69,12 @@ final class ProcessRssReader {
             ps = new ProcessBuilder("ps", "-o", "rss=", "-p", Long.toString(pid))
                     .redirectErrorStream(false)
                     .start();
+            if (!ps.waitFor(PS_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS) || ps.exitValue() != 0) {
+                return OptionalLong.empty();
+            }
             byte[] buf;
             try (InputStream in = ps.getInputStream()) {
                 buf = in.readNBytes(MAX_PS_OUTPUT_BYTES);
-            }
-            if (!ps.waitFor(PS_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS) || ps.exitValue() != 0) {
-                return OptionalLong.empty();
             }
             return parsePsRssKb(new String(buf, StandardCharsets.US_ASCII));
         } catch (IOException e) {

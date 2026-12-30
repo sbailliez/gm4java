@@ -111,12 +111,11 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
     @Test
     void execute_rejectsMultiByteUtf8CommandExceeding4096Bytes() {
         String cjk = "中".repeat(1360);
-        assertThat(cjk.length()).isLessThan(BasicGMConnection.MAX_BATCH_COMMAND_LENGTH);
+        assertThat(cjk.length()).isLessThan(BatchCommand.MAX_BYTES);
         assertThatThrownBy(() -> sut.execute("identify", "-format", cjk, "xc:white"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("UTF-8 bytes");
         assertThat(writer.toString()).isEmpty();
-        assertThat(BasicGMConnection.utf8ByteLength("aé中😀")).isEqualTo(1 + 2 + 3 + 4);
     }
 
     @Test
@@ -153,7 +152,7 @@ class BasicGMConnectionTest extends AbstractGMConnectionTest {
 
     @Test
     void execute_rejectsCommandExceeding4096Chars_withoutWriting() {
-        String hugeArg = "a".repeat(BasicGMConnection.MAX_BATCH_COMMAND_LENGTH) + "\nidentify";
+        String hugeArg = "a".repeat(BatchCommand.MAX_BYTES) + "\nidentify";
         assertThatThrownBy(() -> sut.execute("convert", hugeArg))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("4096");

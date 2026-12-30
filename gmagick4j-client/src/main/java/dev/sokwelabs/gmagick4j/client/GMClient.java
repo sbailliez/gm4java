@@ -665,12 +665,13 @@ public final class GMClient implements AutoCloseable {
             }
         }
         try {
+            // The output fits in the pipe, and a read first would wait for a process that hangs
+            if (!proc.waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out detecting GraphicsMagick version for '" + effectivePath + "'");
+            }
             byte[] buf;
             try (InputStream in = proc.getInputStream()) {
                 buf = in.readNBytes(MAX_VERSION_BYTES);
-            }
-            if (!proc.waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Timed out detecting GraphicsMagick version for '" + effectivePath + "'");
             }
             String text = new String(buf, StandardCharsets.UTF_8);
             for (String line : text.lines().toList()) {

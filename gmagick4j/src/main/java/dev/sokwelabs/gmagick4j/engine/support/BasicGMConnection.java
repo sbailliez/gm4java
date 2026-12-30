@@ -26,7 +26,6 @@ import org.jspecify.annotations.Nullable;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Writer;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -43,22 +42,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @author Kenneth Xu
  */
 class BasicGMConnection implements GMConnection {
-    static final int MAX_BATCH_COMMAND_LENGTH = 4096;
-
     private static final int NORMAL_BUFFER_SIZE = 4096;
     private static final int READ_BUFFER_SIZE = 8192;
-    private static final int DEFAULT_COMMAND_CAPACITY = 128;
     private static final String EOL = System.lineSeparator();
     private static final int EOL_SIZE = EOL.length();
-    private static final int EOL_UTF8_BYTES = EOL.getBytes(StandardCharsets.UTF_8).length;
-    private static final char QUOTE = '"';
     private static final Duration MAX_NANOS_DURATION = Duration.ofNanos(Long.MAX_VALUE);
-
-    private static final int UTF8_1_BYTE_MAX = 0x7F;
-    private static final int UTF8_2_BYTE_MAX = 0x7FF;
-    private static final int UTF8_2_BYTES = 2;
-    private static final int UTF8_3_BYTES = 3;
-    private static final int UTF8_4_BYTES = 4;
 
     private static final int STATE_RUNNING = 0;
     private static final int STATE_COMPLETED = 1;
@@ -96,40 +84,20 @@ class BasicGMConnection implements GMConnection {
     @Override
     public final String execute(String command, String @Nullable ... arguments)
             throws IOException, GMException, GMServiceException {
-        Objects.requireNonNull(command, "Argument 'command' must not be null");
-        validateRawCommand(command);
         List<String> argList = arguments == null || arguments.length == 0 ? List.of() : Arrays.asList(arguments);
-        validateArguments(argList);
-        String formattedLine = formatCommandLine(command, argList);
-        return executeFormatted(formattedLine, commandTimeout);
+        return executeFormatted(BatchCommand.format(command, argList), commandTimeout);
     }
 
     @Override
     public final String execute(List<String> command) throws IOException, GMException, GMServiceException {
-        return executeFormatted(formatListCommand(command), commandTimeout);
+        return executeFormatted(BatchCommand.format(command), commandTimeout);
     }
 
     @Override
     public final String execute(List<String> command, Duration timeout)
             throws IOException, GMException, GMServiceException {
         Objects.requireNonNull(timeout, "timeout");
-        return executeFormatted(formatListCommand(command), timeout);
-    }
-
-    private static String formatListCommand(List<String> command) {
-        Objects.requireNonNull(command, "Argument 'command' must not be null");
-        if (command.isEmpty()) {
-            throw new IllegalArgumentException("Argument 'command' must not be empty");
-        }
-        validateArguments(command);
-        String subcommand = command.getFirst();
-        if (subcommand.isBlank()) {
-            throw new IllegalArgumentException("Argument 'command' must not be blank");
-        }
-        if (subcommand.trim().equalsIgnoreCase("set")) {
-            throw new IllegalArgumentException("Command 'set' is not permitted in batch mode");
-        }
-        return formatCommandLine(null, command);
+        return executeFormatted(BatchCommand.format(command), timeout);
     }
 
     @Override
@@ -205,58 +173,6 @@ class BasicGMConnection implements GMConnection {
         return "ping" + EOL;
     }
 
-    private static void validateRawCommand(String command) {
-        if (command.isBlank()) {
-            throw new IllegalArgumentException("Argument 'command' must not be blank");
-        }
-        if (command.indexOf('\n') >= 0 || command.indexOf('\r') >= 0) {
-            throw new IllegalArgumentException("Argument 'command' must not contain line breaks");
-        }
-        if (command.indexOf('\0') >= 0) {
-            throw new IllegalArgumentException("Argument 'command' must not contain NUL characters");
-        }
-        String trimmed = command.trim();
-        if (trimmed.startsWith("#")) {
-            throw new IllegalArgumentException("Argument 'command' must not start with '#'");
-        }
-        int quotes = 0;
-        for (int i = 0; i < command.length(); i++) {
-            if (command.charAt(i) == QUOTE) {
-                quotes++;
-            }
-        }
-        if ((quotes & 1) != 0) {
-            throw new IllegalArgumentException("Argument 'command' has unbalanced double quotes");
-        }
-        String firstToken = extractFirstToken(trimmed);
-        if (firstToken.equalsIgnoreCase("set")) {
-            throw new IllegalArgumentException("Command 'set' is not permitted in batch mode");
-        }
-    }
-
-    private static String extractFirstToken(String trimmed) {
-        int end = 0;
-        while (end < trimmed.length() && !Character.isWhitespace(trimmed.charAt(end))) {
-            end++;
-        }
-        String token = trimmed.substring(0, end);
-        if (token.length() >= 2 && token.charAt(0) == QUOTE && token.charAt(token.length() - 1) == QUOTE) {
-            return token.substring(1, token.length() - 1);
-        }
-        return token;
-    }
-
-    private static void validateArguments(List<String> arguments) {
-        for (String arg : arguments) {
-            if (arg == null) {
-                throw new NullPointerException("Command arguments must not contain null elements");
-            }
-            if (arg.indexOf('\0') >= 0) {
-                throw new IllegalArgumentException("Command arguments must not contain NUL characters");
-            }
-        }
-    }
-
     static ScheduledFuture<?> scheduleDestroy(Duration timeout, Runnable destroyAction) {
         long timeoutNanos = timeout.compareTo(MAX_NANOS_DURATION) > 0 ? Long.MAX_VALUE : timeout.toNanos();
         return TimeoutScheduler.INSTANCE.schedule(destroyAction, timeoutNanos, TimeUnit.NANOSECONDS);
@@ -277,58 +193,6 @@ class BasicGMConnection implements GMConnection {
         return cause == null
                 ? new GMTimeoutException(effectiveTimeout)
                 : new GMTimeoutException(effectiveTimeout, cause);
-    }
-
-    private static String formatCommandLine(@Nullable String command, List<String> arguments) {
-        StringBuilder line = new StringBuilder(DEFAULT_COMMAND_CAPACITY);
-        if (command != null) {
-            line.append(command);
-        }
-        for (String s : arguments) {
-            line.append(' ').append(QUOTE);
-            int index = s.indexOf(QUOTE);
-            if (index < 0) {
-                line.append(s);
-            } else {
-                int start = 0;
-                do {
-                    line.append(s, start, index + 1).append(QUOTE);
-                    start = index + 1;
-                    index = s.indexOf(QUOTE, start);
-                } while (index >= 0);
-                if (start < s.length()) {
-                    line.append(s, start, s.length());
-                }
-            }
-            line.append(QUOTE);
-        }
-        if (utf8ByteLength(line) + EOL_UTF8_BYTES > MAX_BATCH_COMMAND_LENGTH) {
-            throw new IllegalArgumentException(
-                    "Serialized GraphicsMagick batch command exceeds maximum length of "
-                            + MAX_BATCH_COMMAND_LENGTH + " UTF-8 bytes");
-        }
-        line.append(EOL);
-        return line.toString();
-    }
-
-    static int utf8ByteLength(CharSequence sequence) {
-        int bytes = 0;
-        int length = sequence.length();
-        for (int i = 0; i < length; i++) {
-            char ch = sequence.charAt(i);
-            if (ch <= UTF8_1_BYTE_MAX) {
-                bytes++;
-            } else if (ch <= UTF8_2_BYTE_MAX) {
-                bytes += UTF8_2_BYTES;
-            } else if (Character.isHighSurrogate(ch) && i + 1 < length
-                    && Character.isLowSurrogate(sequence.charAt(i + 1))) {
-                bytes += UTF8_4_BYTES;
-                i++;
-            } else {
-                bytes += UTF8_3_BYTES;
-            }
-        }
-        return bytes;
     }
 
     private static void sendCommandLine(ReaderWriterProcess current, String formattedLine)

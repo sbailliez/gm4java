@@ -189,8 +189,8 @@ public final class ImageSniffer {
         if (!CONTAINER_BRANDS.contains(major)) {
             return ImageFormat.UNKNOWN;
         }
-        int boxSize = (data[offset + BOX_SIZE_HIGH] & BYTE_MASK) << Byte.SIZE
-                | data[offset + BOX_SIZE_LOW] & BYTE_MASK;
+        int boxSize = ((data[offset + BOX_SIZE_HIGH] & BYTE_MASK) << Byte.SIZE)
+                | (data[offset + BOX_SIZE_LOW] & BYTE_MASK);
         int end = Math.min(boxSize, len);
         for (int at = COMPATIBLE_BRANDS_OFFSET; at + BRAND_LENGTH <= end; at += BRAND_LENGTH) {
             if (AVIF_BRANDS.contains(brandAt(data, offset + at))) {

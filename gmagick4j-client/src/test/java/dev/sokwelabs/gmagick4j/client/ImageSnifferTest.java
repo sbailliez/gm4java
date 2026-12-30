@@ -144,6 +144,15 @@ class ImageSnifferTest {
         assertThat(ImageSniffer.sniff(avif)).isEqualTo(ImageFormat.HEIF);
     }
 
+    /** The size of a box has more than one byte. */
+    @Test
+    void sniff_readsTheFullBoxSize() {
+        byte[] avif = ftyp("mif1", "miaf", "avif");
+        avif[2] = 1;
+        avif[3] = 0;
+        assertThat(ImageSniffer.sniff(avif)).isEqualTo(ImageFormat.AVIF);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "<!-- made by a tool -->\n<svg>",
