@@ -328,6 +328,8 @@ Because FFM calls native code, run Java 25 with:
 --enable-native-access=ALL-UNNAMED
 ```
 
+`gm4java-ffm` needs GraphicsMagick **1.3.47 or later**. With an older library, `GMFfm.isAvailable()` is `false` and `GMFfm.run(...)` throws `GMFfmUnavailableException` with the version it found. The packages of Ubuntu 24.04 and 26.04 and of Debian 12 and 13 are too old, including the `1.4 snapshot` of Debian 13. `gm4java` and `gm4java-client` have no such limit.
+
 `NativeBindings` automatically searches standard macOS Homebrew/MacPorts and Linux multiarch directories, and detects builds compiled with `--enable-symbol-prefix` (`Gm*`-prefixed symbols). Override library paths explicitly via:
 
 - System properties: `-Dgm4java.ffm.libpath.core=/path/to/libGraphicsMagick.{so,dylib}` and `-Dgm4java.ffm.libpath.wand=/path/to/libGraphicsMagickWand.{so,dylib}`

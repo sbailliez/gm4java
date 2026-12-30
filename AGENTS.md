@@ -73,6 +73,8 @@ Every change must satisfy all reactor gates:
 - **DO** bind all wands to the session's `Arena.ofConfined()`, keep `GMSession.close()` owner-thread-safe, and use short-lived scratch arenas for temporary C strings and out-parameters.
 - **DO** preserve distinct ABI layout kinds for `C_LONG`, `C_ULONG`, `C_SIZE_T`, `C_SSIZE_T`, `INT64`, and `UINT64` (LLP64 safety) and guard unsigned arguments as non-negative.
 - **DO** guard known C abort traps before crossing into native code (e.g., empty-wand `MagickWriteImages` triggers `SIGABRT`).
+- **DO** compare `MagickLibVersion` (the number from `GetMagickVersion`), not the version text, in `NativeBindings`. Debian ships a `1.4 snapshot` that is older than 1.3.47. Raise `MIN_VERSION` and `MIN_LIB_VERSION` when regenerated bindings use a newer function.
+- **DO** change the GraphicsMagick version of CI in `.github/actions/graphicsmagick/build.sh` (version and SHA-256). The cache key follows that file.
 - **DO** keep support for `--enable-symbol-prefix` (`Gm*`-prefixed symbols) and macOS/Linux/Windows library search paths in `NativeBindings`.
 - **DON'T** hand-edit generated files under `org.gm4java.ffm.raw`, `org.gm4java.ffm.enums`, or `*WandBase`. Modify `gm4java-ffm-generator` or `wand-api-manifest.json` and run `regenerate.sh`.
 - **DO** note the Wand API gap: `wand/magick_wand.h` has `MagickPingImage` for file paths, not `MagickPingImageBlob` for `byte[]` (hence `GMFfm.identify(byte[])` decodes). Do not work around this by coupling FFM to unstable MagickCore `Image` struct offsets.

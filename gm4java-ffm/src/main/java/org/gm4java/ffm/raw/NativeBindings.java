@@ -66,6 +66,14 @@ public final class NativeBindings {
             LINKER.canonicalLayouts().get("size_t"),
             "Platform canonical layout for C 'size_t' is unavailable")).withName("C_SIZE_T");
 
+    /** Oldest GraphicsMagick release that has every function and resource type of the bindings. */
+    private static final String MIN_VERSION = "1.3.47";
+    /**
+     * {@code MagickLibVersion} of {@link #MIN_VERSION}. It increases with each interface change, but the version text
+     * does not: distributions ship {@code 1.4 snapshot} builds that are older than 1.3.47.
+     */
+    private static final long MIN_LIB_VERSION = 0x302700L;
+
     private static final int INT_BYTE_SIZE = 4;
     private static final String SYMBOL_PREFIX = "Gm";
     private static final MethodHandle UNSIGNED_INT_TO_LONG;
@@ -95,6 +103,7 @@ public final class NativeBindings {
                     wandCandidates(System.getProperty("os.name", "")),
                     "GraphicsMagickWand");
             boolean prefixed = detectSymbolPrefix(core, wand);
+            checkVersion(core, prefixed);
             loaded = new State(core, wand, prefixed);
         } catch (Throwable t) {
             error = t;
@@ -107,7 +116,8 @@ public final class NativeBindings {
     }
 
     /**
-     * Returns whether both {@code libGraphicsMagick} and {@code libGraphicsMagickWand} were loaded and verified.
+     * Returns whether both {@code libGraphicsMagick} and {@code libGraphicsMagickWand} were loaded and are
+     * recent enough for the bindings.
      *
      * @return {@code true} if native libraries are available
      */
@@ -257,6 +267,28 @@ public final class NativeBindings {
                     "Loaded GraphicsMagick library does not export " + initSym);
         }
         return wandPrefixed;
+    }
+
+    private static void checkVersion(SymbolLookup core, boolean prefixed) throws Throwable {
+        MethodHandle getVersion = link(
+                core, "GetMagickVersion", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS), prefixed);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment number = arena.allocate(C_ULONG);
+            MemorySegment text = (MemorySegment) getVersion.invokeExact(number);
+            long libVersion = C_ULONG.byteSize() == INT_BYTE_SIZE
+                    ? Integer.toUnsignedLong(number.get(ValueLayout.JAVA_INT, 0))
+                    : number.get(ValueLayout.JAVA_LONG, 0);
+            requireSupportedVersion(libVersion, text.reinterpret(Long.MAX_VALUE).getString(0));
+        }
+    }
+
+    static void requireSupportedVersion(long libVersion, String versionText) {
+        if (libVersion < MIN_LIB_VERSION) {
+            throw new UnsatisfiedLinkError(String.format(
+                    Locale.ROOT,
+                    "GraphicsMagick %s or later is required (library version 0x%x), but found 0x%x: %s",
+                    MIN_VERSION, MIN_LIB_VERSION, libVersion, versionText));
+        }
     }
 
     private static SymbolLookup loadLibrary(

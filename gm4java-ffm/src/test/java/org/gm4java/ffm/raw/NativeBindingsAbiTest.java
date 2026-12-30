@@ -27,6 +27,7 @@ import java.lang.invoke.MethodType;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class NativeBindingsAbiTest {
@@ -75,6 +76,22 @@ class NativeBindingsAbiTest {
 
         // LP64 (8, 8) returns handle unchanged
         assertThat(NativeBindings.adaptHandle(plainInt, plainIntDesc, 8, 8)).isSameAs(plainInt);
+    }
+
+    @Test
+    void rejectsLibrariesOlderThanTheBindings() {
+        assertThatCode(() -> NativeBindings.requireSupportedVersion(0x302700L, "GraphicsMagick 1.3.47"))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> NativeBindings.requireSupportedVersion(0x302703L, "GraphicsMagick 1.3.50"))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> NativeBindings.requireSupportedVersion(0x292600L, "GraphicsMagick 1.3.46"))
+                .isInstanceOf(UnsatisfiedLinkError.class)
+                .hasMessageContaining("1.3.47 or later")
+                .hasMessageContaining("GraphicsMagick 1.3.46");
+        // The version text is higher, but the library is older
+        assertThatThrownBy(() ->
+                NativeBindings.requireSupportedVersion(0x282502L, "GraphicsMagick 1.4 snapshot-20250331"))
+                .isInstanceOf(UnsatisfiedLinkError.class);
     }
 
     @Test

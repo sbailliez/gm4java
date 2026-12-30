@@ -58,7 +58,8 @@ public final class GMFfm {
     }
 
     /**
-     * Returns whether native {@code libGraphicsMagick} and {@code libGraphicsMagickWand} libraries were loaded.
+     * Returns whether native {@code libGraphicsMagick} and {@code libGraphicsMagickWand} libraries were loaded and are
+     * recent enough (GraphicsMagick 1.3.47 or later).
      *
      * @return {@code true} if FFM bindings are usable on this host
      */
@@ -241,9 +242,11 @@ public final class GMFfm {
      */
     public static void ensureInitialized() {
         if (!NativeBindings.isAvailable()) {
+            Throwable cause = NativeBindings.availabilityError();
             throw new GMFfmUnavailableException(
-                    "Native GraphicsMagick libraries could not be loaded",
-                    NativeBindings.availabilityError());
+                    "Native GraphicsMagick libraries are unavailable"
+                            + (cause == null ? "" : ": " + cause.getMessage()),
+                    cause);
         }
         if (initialized) {
             return;
