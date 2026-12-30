@@ -1,59 +1,59 @@
 # AGENTS.md
 
-Instructions, architecture boundaries, quality gates, and lessons learned for working in `gm4java`.
+Instructions, architecture boundaries, quality gates, and lessons learned for working in `gmagick4j`.
 
 ## Project Overview & Module Boundaries
 
-Java 25 multi-module Maven reactor (`com.sharneng:gm4java-parent:2.0.0-SNAPSHOT`):
+Java 25 multi-module Maven reactor (`io.github.sokwelabs:gmagick4j-parent:2.0.0-SNAPSHOT`):
 
 | Module | Artifact / Role | Dependency Rules |
 |---|---|---|
-| `gm4java-client` | Modern standalone Java 25 client (`org.gm4java.client`) | **Zero third-party runtime deps** — only compile-time `org.jspecify:jspecify` and JDK `System.Logger`. Never pull in `commons-pool2`, `slf4j-api`, or `im4java`. |
-| `gm4java` | Backward-compatible 1.x drop-in (`org.gm4java.engine.*`, `org.gm4java.engine.support.*`, optional `provided` `org.gm4java.im4java.*`) | Preserve exact 1.x API compatibility, Apache Commons Pool 2, and `provided` `im4java`. |
-| `gm4java-ffm` | In-process Java 25 FFM bindings to `libGraphicsMagickWand` (`org.gm4java.ffm`) | Depends only on `gm4java-client` + JDK 25 FFM. |
-| `gm4java-ffm-generator` | Build-time Clang JSON AST code generator for `gm4java-ffm` | **Zero third-party runtime deps**. |
-| `gm4java-benchmarks` | Leaf JMH benchmark suite comparing `GMClient`, `GMFfm`, and optional `vips-ffm` | Nothing may depend on this module. Keep optional third-party engines isolated in separate benchmark classes so GM-only runs and CI never need `libvips`. |
+| `gmagick4j-client` | Modern standalone Java 25 client (`io.github.sokwelabs.gmagick4j.client`) | **Zero third-party runtime deps** — only compile-time `org.jspecify:jspecify` and JDK `System.Logger`. Never pull in `commons-pool2`, `slf4j-api`, or `im4java`. |
+| `gmagick4j` | gm4java 1.x API under new package names (`io.github.sokwelabs.gmagick4j.engine.*`, `io.github.sokwelabs.gmagick4j.engine.support.*`, optional `provided` `io.github.sokwelabs.gmagick4j.im4java.*`) | Preserve the gm4java 1.x classes and methods, Apache Commons Pool 2, and `provided` `im4java`. |
+| `gmagick4j-ffm` | In-process Java 25 FFM bindings to `libGraphicsMagickWand` (`io.github.sokwelabs.gmagick4j.ffm`) | Depends only on `gmagick4j-client` + JDK 25 FFM. |
+| `gmagick4j-ffm-generator` | Build-time Clang JSON AST code generator for `gmagick4j-ffm` | **Zero third-party runtime deps**. |
+| `gmagick4j-benchmarks` | Leaf JMH benchmark suite comparing `GMClient`, `GMFfm`, and optional `vips-ffm` | Nothing may depend on this module. Keep optional third-party engines isolated in separate benchmark classes so GM-only runs and CI never need `libvips`. |
 
 ## Build, Verification & Benchmark Commands
 
 ```bash
 # Full build, Error Prone/NullAway, tests (incl. native FFM tests), JaCoCo, Javadoc, Checkstyle
-mvn -B verify -Dgm4java.ffm.requireNative=true
+mvn -B verify -Dgmagick4j.ffm.requireNative=true
 
 # Offline equivalent (when dependencies are already cached)
-mvn -o -B verify -Dgm4java.ffm.requireNative=true
+mvn -o -B verify -Dgmagick4j.ffm.requireNative=true
 
 # Full verification including soak and leak test suites
-mvn -B verify -Psoak -Dgm4java.ffm.requireNative=true
+mvn -B verify -Psoak -Dgmagick4j.ffm.requireNative=true
 
 # Regenerate FFM bindings after editing the generator or wand-api-manifest.json
-./gm4java-ffm-generator/regenerate.sh           # local clang + GraphicsMagick headers
-./gm4java-ffm-generator/regenerate.sh --docker  # pinned container build
+./gmagick4j-ffm-generator/regenerate.sh           # local clang + GraphicsMagick headers
+./gmagick4j-ffm-generator/regenerate.sh --docker  # pinned container build
 
 # Build and run JMH benchmarks
-mvn -pl gm4java-benchmarks -am package -DskipTests
+mvn -pl gmagick4j-benchmarks -am package -DskipTests
 java --enable-native-access=ALL-UNNAMED \
-  -cp "gm4java-benchmarks/target/classes:$(cat gm4java-benchmarks/target/runtime.classpath)" \
-  org.gm4java.benchmarks.BenchmarkRunner --quick
+  -cp "gmagick4j-benchmarks/target/classes:$(cat gmagick4j-benchmarks/target/runtime.classpath)" \
+  io.github.sokwelabs.gmagick4j.benchmarks.BenchmarkRunner --quick
 ```
 
 Supported `BenchmarkRunner` modes: `--quick` (GM-only, no `libvips` required), `--quick-vips` (or `--quick --with-vips`), `--vips-only`, or standard JMH CLI arguments (e.g. `IdentifyBenchmark -f 1 -wi 2 -i 3`).
 
-Note on native access: running `gm4java-ffm` requires `--enable-native-access=org.gm4java.ffm` (or `--enable-native-access=ALL-UNNAMED` on the classpath).
+Note on native access: running `gmagick4j-ffm` requires `--enable-native-access=io.github.sokwelabs.gmagick4j.ffm` (or `--enable-native-access=ALL-UNNAMED` on the classpath).
 
 ## Quality Gates
 
 Every change must satisfy all reactor gates:
 
 - **Java 25** (`maven.compiler.release=25`) with `-Xlint:all,-serial`.
-- **Null safety**: JSpecify `@NullMarked` on every package (`package-info.java`), enforced via Error Prone + NullAway at `ERROR` (`AnnotatedPackages=org.gm4java`, `JSpecifyMode=true`).
+- **Null safety**: JSpecify `@NullMarked` on every package (`package-info.java`), enforced via Error Prone + NullAway at `ERROR` (`AnnotatedPackages=io.github.sokwelabs.gmagick4j`, `JSpecifyMode=true`).
 - **Checkstyle** (`checkstyle-config.xml`): **0 violations** — max line length `128`, UTF-8, LF ending with final newline, no trailing whitespace, no tabs, no star/unused/redundant imports, no magic numbers, Javadoc on packages/types/public-protected fields, `FinalClass`, `HideUtilityClassConstructor`, `MissingSwitchDefault`, no `TODO` comments.
 - **Javadoc**: `doclint=all,-missing` must pass during `package`.
-- **Coverage (JaCoCo)**: `>= 90%` line and `>= 80%` branch per bundle (`gm4java-benchmarks` skips the check).
+- **Coverage (JaCoCo)**: `>= 90%` line and `>= 80%` branch per bundle (`gmagick4j-benchmarks` skips the check).
 
 ## DOs & DON'Ts — Lessons Learned
 
-### GraphicsMagick Batch & CLI (`gm4java`, `gm4java-client`)
+### GraphicsMagick Batch & CLI (`gmagick4j`, `gmagick4j-client`)
 
 - **DO** use per-process random `-pass`/`-fail` sentinels in `gm batch` so command output containing `OK`/`NG` can never desynchronize pooled workers.
 - **DON'T** put `%r`, `%k`, `%q`, or `%A` in `identify -ping -format`. In GraphicsMagick, requesting any of those four specifiers silently disables `-ping` and triggers a full pixel cache allocation and decode (300–400× slower on 12 MP images). Keep default probes limited to ping-safe specifiers (`%w`, `%h`, `%m`, `%n`, `%[EXIF:Orientation]`).
@@ -65,7 +65,7 @@ Every change must satisfy all reactor gates:
 - **DO** default `OMP_NUM_THREADS=1` to avoid OpenMP thread oversubscription under concurrent callers.
 - **DO** locate the `gm` executable by inspecting `PATH` and standard install directories directly — **DON'T** spawn `ProcessBuilder(path).start()` probes that leak un-reaped processes or open streams.
 
-### Java 25 FFM & Native Interop (`gm4java-ffm`, `gm4java-ffm-generator`)
+### Java 25 FFM & Native Interop (`gmagick4j-ffm`, `gmagick4j-ffm-generator`)
 
 - **DO** bind only opaque Wand handles (`MagickWand`, `PixelWand`, `DrawingWand`) plus the minimal MagickCore lifecycle/resource API. **DON'T** bind internal MagickCore structs (`Image`, `ImageInfo`, etc.) whose layouts vary across Q8/Q16/Q32 builds.
 - **DO** initialize GraphicsMagick once with `InitializeMagickEx(NULL, MAGICK_OPT_NO_SIGNAL_HANDER, NULL)` (preserves HotSpot signal handlers) and default `ThreadsResource=1`.
@@ -76,7 +76,7 @@ Every change must satisfy all reactor gates:
 - **DO** compare `MagickLibVersion` (the number from `GetMagickVersion`), not the version text, in `NativeBindings`. Debian ships a `1.4 snapshot` that is older than 1.3.47. Raise `MIN_VERSION` and `MIN_LIB_VERSION` when regenerated bindings use a newer function.
 - **DO** change the GraphicsMagick version of CI in `.github/actions/graphicsmagick/build.sh` (version and SHA-256). The cache key follows that file.
 - **DO** keep support for `--enable-symbol-prefix` (`Gm*`-prefixed symbols) and macOS/Linux/Windows library search paths in `NativeBindings`.
-- **DON'T** hand-edit generated files under `org.gm4java.ffm.raw`, `org.gm4java.ffm.enums`, or `*WandBase`. Modify `gm4java-ffm-generator` or `wand-api-manifest.json` and run `regenerate.sh`.
+- **DON'T** hand-edit generated files under `io.github.sokwelabs.gmagick4j.ffm.raw`, `io.github.sokwelabs.gmagick4j.ffm.enums`, or `*WandBase`. Modify `gmagick4j-ffm-generator` or `wand-api-manifest.json` and run `regenerate.sh`.
 - **DO** note the Wand API gap: `wand/magick_wand.h` has `MagickPingImage` for file paths, not `MagickPingImageBlob` for `byte[]` (hence `GMFfm.identify(byte[])` decodes). Do not work around this by coupling FFM to unstable MagickCore `Image` struct offsets.
 
 ### JVM Memory & I/O Hygiene
@@ -85,11 +85,11 @@ Every change must satisfy all reactor gates:
 - **DO** use `new FileInputStream(file).readAllBytes()` for bulk image reads (bypasses `FileChannel` and the direct buffer cache). Note that JDK 25's `Files.write(Path, byte[])` loops in 8 KiB chunks and is safe, whereas Commons IO `FileUtils.writeByteArrayToFile` / `readFileToByteArray` are not.
 - **DON'T** override `finalize()`. Always prefer try-with-resources, using `java.lang.ref.Cleaner` only as a safety net for unclosed handles.
 
-### Benchmarking (`gm4java-benchmarks`)
+### Benchmarking (`gmagick4j-benchmarks`)
 
 - **DO** keep optional third-party libraries (e.g., `vips-ffm`) in separate `Vips*Benchmark` classes so forked JMH VMs never cross-contaminate native libraries and GM-only runs never require `libvips`.
 - **DO** enforce apples-to-apples controls across engines: identical deterministic photographic-like JPEG fixtures, output `Q=85`, metadata stripped (`strip` / `keep=0`), `Lanczos` / `Lanczos3`, single thread per operation (`OMP_NUM_THREADS=1`, `ThreadsResource=1`, `vips_concurrency_set(1)`), and disabled libvips operation cache (`vips_cache_set_max(0)`).
-- **DON'T** enable `maven-shade-plugin` unless required; `gm4java-benchmarks` uses `maven-dependency-plugin:build-classpath` (`target/runtime.classpath`) so offline builds work cleanly.
+- **DON'T** enable `maven-shade-plugin` unless required; `gmagick4j-benchmarks` uses `maven-dependency-plugin:build-classpath` (`target/runtime.classpath`) so offline builds work cleanly.
 - **DO** remember that JMH forked VMs communicate over loopback TCP sockets, so sandboxed environments without loopback access must allow networking when running JMH forks.
 
 ### Git & Privacy Hygiene

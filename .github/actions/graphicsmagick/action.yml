@@ -36,9 +36,9 @@ runs:
       run: |
         PREFIX="$HOME/graphicsmagick"
         echo "$PREFIX/bin" >> "$GITHUB_PATH"
-        echo "GM4JAVA_CORE_LIB=$PREFIX/lib/libGraphicsMagick.so" >> "$GITHUB_ENV"
-        echo "GM4JAVA_WAND_LIB=$PREFIX/lib/libGraphicsMagickWand.so" >> "$GITHUB_ENV"
+        echo "GMAGICK4J_CORE_LIB=$PREFIX/lib/libGraphicsMagick.so" >> "$GITHUB_ENV"
+        echo "GMAGICK4J_WAND_LIB=$PREFIX/lib/libGraphicsMagickWand.so" >> "$GITHUB_ENV"
         "$PREFIX/bin/gm" version | head -1
         for f in rotated.heic rotated.avif; do
-          "$PREFIX/bin/gm" convert "heif:gm4java-client/src/test/resources/$f" null:
+          "$PREFIX/bin/gm" convert "heif:gmagick4j-client/src/test/resources/$f" null:
         done

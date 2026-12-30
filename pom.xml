@@ -4,21 +4,21 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.sharneng</groupId>
-    <artifactId>gm4java-parent</artifactId>
+    <groupId>io.github.sokwelabs</groupId>
+    <artifactId>gmagick4j-parent</artifactId>
     <version>2.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
-    <name>gm4java-parent</name>
+    <name>gmagick4j-parent</name>
     <description>GraphicsMagick Java integration parent project</description>
     <url>https://github.com/sbailliez/gm4java</url>
 
     <modules>
-        <module>gm4java-client</module>
-        <module>gm4java</module>
-        <module>gm4java-ffm-generator</module>
-        <module>gm4java-ffm</module>
-        <module>gm4java-benchmarks</module>
+        <module>gmagick4j-client</module>
+        <module>gmagick4j</module>
+        <module>gmagick4j-ffm-generator</module>
+        <module>gmagick4j-ffm</module>
+        <module>gmagick4j-benchmarks</module>
     </modules>
 
     <licenses>
@@ -77,18 +77,18 @@
     <dependencyManagement>
         <dependencies>
             <dependency>
-                <groupId>com.sharneng</groupId>
-                <artifactId>gm4java-client</artifactId>
+                <groupId>io.github.sokwelabs</groupId>
+                <artifactId>gmagick4j-client</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>com.sharneng</groupId>
-                <artifactId>gm4java-ffm-generator</artifactId>
+                <groupId>io.github.sokwelabs</groupId>
+                <artifactId>gmagick4j-ffm-generator</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>com.sharneng</groupId>
-                <artifactId>gm4java-ffm</artifactId>
+                <groupId>io.github.sokwelabs</groupId>
+                <artifactId>gmagick4j-ffm</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -162,7 +162,7 @@
                                     <arg>-XDcompilePolicy=simple</arg>
                                     <arg>--should-stop=ifError=FLOW</arg>
                                     <arg>-XDaddTypeAnnotationsToSymbol=true</arg>
-                                    <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=org.gm4java -XepOpt:NullAway:JSpecifyMode=true</arg>
+                                    <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=io.github.sokwelabs.gmagick4j -XepOpt:NullAway:JSpecifyMode=true</arg>
                                     <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>
                                     <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED</arg>
                                     <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED</arg>

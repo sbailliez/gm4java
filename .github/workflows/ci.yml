@@ -22,4 +22,4 @@ jobs:
         uses: ./.github/actions/graphicsmagick
 
       - name: Verify build, static analysis, tests, coverage, packaging, and Checkstyle
-        run: mvn -B verify -Dgm4java.ffm.requireNative=true
+        run: mvn -B verify -Dgmagick4j.ffm.requireNative=true

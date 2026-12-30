@@ -22,4 +22,4 @@ jobs:
         uses: ./.github/actions/graphicsmagick
 
       - name: Run full build with soak and leak test suites
-        run: mvn -B verify -Psoak -Dgm4java.ffm.requireNative=true
+        run: mvn -B verify -Psoak -Dgmagick4j.ffm.requireNative=true

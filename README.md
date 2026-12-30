@@ -1,25 +1,25 @@
-# gm4java
+# gmagick4j
 
 [![CI](https://github.com/sbailliez/gm4java/actions/workflows/ci.yml/badge.svg)](https://github.com/sbailliez/gm4java/actions/workflows/ci.yml)
 
 GraphicsMagick interactive (`gm batch`) mode Java integration.
 
-This repository is a modernized fork of [sharneng/gm4java](https://github.com/sharneng/gm4java), originally created by Kenneth Xu. For background on the original design, see the blog post [Integrate Java and GraphicsMagick](http://kennethxu.blogspot.com/2013/03/integrate-java-and-graphicsmagick.html).
+gmagick4j is derived from [sharneng/gm4java](https://github.com/sharneng/gm4java), originally created by Kenneth Xu. For background on the original design, see the blog post [Integrate Java and GraphicsMagick](http://kennethxu.blogspot.com/2013/03/integrate-java-and-graphicsmagick.html).
 
 ## Modules
 
-This repository publishes Maven artifacts under `com.sharneng:gm4java-parent`:
+This repository publishes Maven artifacts under `io.github.sokwelabs:gmagick4j-parent`:
 
-- **`com.sharneng:gm4java-client`** (`gm4java-client/`) — Standalone **zero-runtime-dependency** Java 25 GraphicsMagick client (only `org.jspecify:jspecify` compile annotations; uses JDK `System.Logger`, no `commons-pool2`, no `slf4j-api`, no `im4java`).
-- **`com.sharneng:gm4java`** (`gm4java/`) — Exact backward-compatible artifact preserving `org.gm4java.engine.*`, `org.gm4java.engine.support.*` (Apache Commons Pool 2), and optional (`provided`) `org.gm4java.im4java.*`.
-- **`com.sharneng:gm4java-ffm`** (`gm4java-ffm/`) — In-process Java 25 FFM bindings directly to `libGraphicsMagickWand` (opaque handle ABI across Q8/Q16/Q32 builds).
-- **`com.sharneng:gm4java-ffm-generator`** (`gm4java-ffm-generator/`) — Build-time Clang JSON AST code generator for `gm4java-ffm`.
-- **`com.sharneng:gm4java-benchmarks`** (`gm4java-benchmarks/`) — JMH benchmark suite comparing `GMClient` (batch and streaming), `GMFfm`, and optional `vips-ffm`.
+- **`io.github.sokwelabs:gmagick4j-client`** (`gmagick4j-client/`) — Standalone **zero-runtime-dependency** Java 25 GraphicsMagick client (only `org.jspecify:jspecify` compile annotations; uses JDK `System.Logger`, no `commons-pool2`, no `slf4j-api`, no `im4java`).
+- **`io.github.sokwelabs:gmagick4j`** (`gmagick4j/`) — Pooled and one-shot services with the gm4java 1.x API under new package names: `io.github.sokwelabs.gmagick4j.engine.*`, `io.github.sokwelabs.gmagick4j.engine.support.*` (Apache Commons Pool 2), and optional (`provided`) `io.github.sokwelabs.gmagick4j.im4java.*`.
+- **`io.github.sokwelabs:gmagick4j-ffm`** (`gmagick4j-ffm/`) — In-process Java 25 FFM bindings directly to `libGraphicsMagickWand` (opaque handle ABI across Q8/Q16/Q32 builds).
+- **`io.github.sokwelabs:gmagick4j-ffm-generator`** (`gmagick4j-ffm-generator/`) — Build-time Clang JSON AST code generator for `gmagick4j-ffm`.
+- **`io.github.sokwelabs:gmagick4j-benchmarks`** (`gmagick4j-benchmarks/`) — JMH benchmark suite comparing `GMClient` (batch and streaming), `GMFfm`, and optional `vips-ffm`.
 
 ## What's New in 2.0 (Modernization)
 
-- **Java 25 & Modern Dependencies**: Targets Java 25 LTS (`maven.compiler.release=25`), replaces EOL Commons Pool 1.6 with Apache Commons Pool 2 (`2.13.1`), updates SLF4J (`2.0.20`), adds `Automatic-Module-Name: org.gm4java`, and migrates tests to JUnit Jupiter 6, Mockito 5 (removing PowerMock), and AssertJ.
-- **Backward-Compatible API**: Preserves the original Maven coordinates (`com.sharneng:gm4java`, version `2.0.0-SNAPSHOT`) and existing `org.gm4java.engine.*`, `org.gm4java.engine.support.*`, and optional (`provided`) `org.gm4java.im4java.*` APIs, while adding `AutoCloseable` support, `Duration`-based pool settings, and `GMConnectionPoolConfig.builder()`.
+- **Java 25 & Modern Dependencies**: Targets Java 25 LTS (`maven.compiler.release=25`), replaces EOL Commons Pool 1.6 with Apache Commons Pool 2 (`2.13.1`), updates SLF4J (`2.0.20`), adds `Automatic-Module-Name: io.github.sokwelabs.gmagick4j`, and migrates tests to JUnit Jupiter 6, Mockito 5 (removing PowerMock), and AssertJ.
+- **gm4java 1.x API under New Names**: Keeps the classes and methods of gm4java 1.x in `io.github.sokwelabs.gmagick4j.engine.*`, `io.github.sokwelabs.gmagick4j.engine.support.*`, and optional (`provided`) `io.github.sokwelabs.gmagick4j.im4java.*` APIs, while adding `AutoCloseable` support, `Duration`-based pool settings, and `GMConnectionPoolConfig.builder()`.
 - **Zero-Dependency `GMCommand` Builder**: Fluent builder (`convert`, `identify`, `composite`, `mogrify`, `of`) with image-reading performance helpers (`sizeHint` for JPEG shrink-on-load, `inputFirstFrame` / `inputFrame` for multi-frame formats, `ping`, `stripProfiles`, `limitThreads`), format-prefixed I/O (`input(format, ...)`, `output(format, ...)`, `outputInfo()`), crop/trim/composite/GIF helpers, and per-command `timeout(Duration)` so `im4java` is no longer required.
 - **Protocol Hardening & Performance**: Per-process random `-pass`/`-fail` batch sentinels (preventing command output containing `OK`/`NG` from desynchronizing pooled connections), pre-flight validation of GraphicsMagick's 4096-byte UTF-8 batch buffer limit and command safety (unbalanced quotes, control characters, blank/comment lines, `set` built-ins), updated IO error detection for modern GraphicsMagick (`1.3.49+`), buffered process stdin writes, and chunked stdout reading with bounded buffering (`maxOutputChars`).
 - **Reliability, Resource Limits & Operability**:
@@ -86,9 +86,9 @@ try (SimpleGMService service = new SimpleGMService()) {
 }
 ```
 
-### Modern Client API (`com.sharneng:gm4java-client` / `org.gm4java.client`)
+### Modern Client API (`io.github.sokwelabs:gmagick4j-client` / `io.github.sokwelabs.gmagick4j.client`)
 
-For new Java 25 code, depend directly on `com.sharneng:gm4java-client` — zero third-party runtime dependencies (`commons-pool2`, `slf4j-api`, and `im4java` are not pulled in):
+For new Java 25 code, depend directly on `io.github.sokwelabs:gmagick4j-client` — zero third-party runtime dependencies (`commons-pool2`, `slf4j-api`, and `im4java` are not pulled in):
 
 - **RSS-aware bulkhead worker pool**: separate fast lane (`identify`) and slow lane (transforms), `maxWorkerRssBytes` recycling (reading `/proc/<pid>/status` on Linux, `ps` fallback on macOS), use-count/lifetime recycling, and permit-bounded async virtual-thread warm-up.
 - **Single-decode multi-output pipelines (`GMPipeline` / `client.pipeline(source)...execute()`)**: decodes the source once and emits multiple variants via `-write` (3–5× faster variant generation).
@@ -135,7 +135,7 @@ try (GMClient client = GMClient.create(clientConfig)) {
 
 ### Optional `im4java` compatibility
 
-`org.gm4java.im4java.GMBatchCommand` and `org.gm4java.im4java.GMOperation` remain available for existing integrations when `org.im4java:im4java` is provided on the classpath.
+`io.github.sokwelabs.gmagick4j.im4java.GMBatchCommand` and `io.github.sokwelabs.gmagick4j.im4java.GMOperation` remain available for existing integrations when `org.im4java:im4java` is provided on the classpath.
 
 ## Building & Testing
 
@@ -161,7 +161,7 @@ A scheduled weekly (and manually triggerable) GitHub Actions workflow ([`.github
 
 ### `GMCommand` Fluent Builder
 
-`org.gm4java.engine.GMCommand` provides a zero-dependency fluent API for building GraphicsMagick batch commands without requiring `im4java`. Instances are mutable and not thread-safe—create a fresh builder per command.
+`io.github.sokwelabs.gmagick4j.engine.GMCommand` provides a zero-dependency fluent API for building GraphicsMagick batch commands without requiring `im4java`. Instances are mutable and not thread-safe—create a fresh builder per command.
 
 - **Factory methods**:
   - `GMCommand.convert()` — `convert` subcommand
@@ -240,14 +240,14 @@ Extra environment variables configured on `GMConnectionPoolConfig` (or `SimpleGM
 
 ### Timeouts, Bounded Output & Process Lifecycle
 
-- **Command timeouts (`commandTimeout` & per-command overrides)**: Scheduled on a shared daemon `ScheduledThreadPoolExecutor` (`gm4java-command-timeout`). Individual calls can override the default timeout via `GMCommand.timeout(Duration)` or `GMExecutor.execute(List<String>, Duration)`. When a command exceeds its deadline, process-tree destruction is offloaded to a virtual thread (`gm4java-destroy`) so it never deadlocks against a blocked reader or stalls the scheduler, and the caller receives a `GMTimeoutException` (subclass of `GMServiceException` exposing `getTimeout()`).
+- **Command timeouts (`commandTimeout` & per-command overrides)**: Scheduled on a shared daemon `ScheduledThreadPoolExecutor` (`gmagick4j-command-timeout`). Individual calls can override the default timeout via `GMCommand.timeout(Duration)` or `GMExecutor.execute(List<String>, Duration)`. When a command exceeds its deadline, process-tree destruction is offloaded to a virtual thread (`gmagick4j-destroy`) so it never deadlocks against a blocked reader or stalls the scheduler, and the caller receives a `GMTimeoutException` (subclass of `GMServiceException` exposing `getTimeout()`).
 - **Bounded stdout buffering (`maxOutputChars`)**: When enabled, stdout is read via an 8 KiB chunked reader with incremental sentinel matching so oversized output cannot cause unbounded heap growth. Exceeding `maxOutputChars` trims buffers, destroys the process, and throws `GMOutputLimitExceededException` (subclass of `GMServiceException` exposing `getMaxOutputChars()`).
-- **Graceful teardown, recycling & leak reclamation**: Healthy idle/recycled processes are asked to `exit` cleanly before falling back to `SIGTERM`/`SIGKILL` so GraphicsMagick can remove its own temp files. Processes are recycled when they exceed `evictAfterNumberOfUse` or `maxConnectionLifetime`. Connections borrowed via `PooledGMService.getConnection()` should always be closed with try-with-resources; if a wrapper is leaked and garbage-collected, a `Cleaner` reclaims the underlying pooled connection on a virtual thread (`gm4java-leak-reclaim`) so pool slots and OS processes are not pinned indefinitely.
+- **Graceful teardown, recycling & leak reclamation**: Healthy idle/recycled processes are asked to `exit` cleanly before falling back to `SIGTERM`/`SIGKILL` so GraphicsMagick can remove its own temp files. Processes are recycled when they exceed `evictAfterNumberOfUse` or `maxConnectionLifetime`. Connections borrowed via `PooledGMService.getConnection()` should always be closed with try-with-resources; if a wrapper is leaked and garbage-collected, a `Cleaner` reclaims the underlying pooled connection on a virtual thread (`gmagick4j-leak-reclaim`) so pool slots and OS processes are not pinned indefinitely.
 - **Version detection**: `GMProcessFactoryImpl` detects the installed GraphicsMagick version once per factory with a 10-second timeout and automatically omits the legacy `-safe-mode on` flag on GraphicsMagick `1.3.22` and later.
 
 ### Batch Protocol Hardening
 
-- **Random per-process sentinels**: Each spawned `gm batch` process is configured with unique `-pass __GM4JAVA_OK_<32hex>__` and `-fail __GM4JAVA_NG_<32hex>__` tokens, preventing image metadata or stdout containing literal `OK` or `NG` from desynchronizing pooled connections.
+- **Random per-process sentinels**: Each spawned `gm batch` process is configured with unique `-pass __GMAGICK4J_OK_<32hex>__` and `-fail __GMAGICK4J_NG_<32hex>__` tokens, preventing image metadata or stdout containing literal `OK` or `NG` from desynchronizing pooled connections.
 - **Pre-flight command validation**: Before writing to GraphicsMagick's stdin pipe (so invalid commands never poison or desync a pooled connection), `BasicGMConnection` validates and rejects with `IllegalArgumentException`:
   - blank commands or empty command lists
   - `#` comment lines and `set` built-in commands (which can alter batch protocol state)
@@ -299,41 +299,43 @@ When `gmPath` is left at its default (`"gm"`), `GMProcessFactoryImpl` automatica
 
 ### Null Safety & Upgrading from 1.x
 
-All three public packages (`org.gm4java.engine`, `org.gm4java.engine.support`, and `org.gm4java.im4java`) are annotated with JSpecify `@NullMarked` and checked at compile time with Error Prone and NullAway.
+All three public packages (`io.github.sokwelabs.gmagick4j.engine`, `io.github.sokwelabs.gmagick4j.engine.support`, and `io.github.sokwelabs.gmagick4j.im4java`) are annotated with JSpecify `@NullMarked` and checked at compile time with Error Prone and NullAway.
 
-When upgrading from `1.x` to `2.0.0-SNAPSHOT`:
+When upgrading from gm4java `1.x`:
 
-1. Upgrade runtime and build toolchain to **Java 25+**.
-2. Replace any transitive expectations of EOL `commons-pool:1.6` with **Apache Commons Pool 2** (`org.apache.commons:commons-pool2:2.13.1`).
-3. Prefer try-with-resources: both `GMService` and `GMConnection` extend `AutoCloseable`.
-4. Note that JMX is **disabled by default** (`jmxEnabled(true)` to opt in), and `WhenExhaustedAction.GROW` is deprecated.
-5. `org.im4java:im4java` is now `<scope>provided</scope>`—add it explicitly only if you use `org.gm4java.im4java.*`, or migrate to `GMCommand`.
+1. Replace the dependency `com.sharneng:gm4java` with `io.github.sokwelabs:gmagick4j`.
+2. Replace the package prefix `org.gm4java` with `io.github.sokwelabs.gmagick4j` in the imports.
+3. Upgrade runtime and build toolchain to **Java 25+**.
+4. Replace any transitive expectations of EOL `commons-pool:1.6` with **Apache Commons Pool 2** (`org.apache.commons:commons-pool2:2.13.1`).
+5. Prefer try-with-resources: both `GMService` and `GMConnection` extend `AutoCloseable`.
+6. Note that JMX is **disabled by default** (`jmxEnabled(true)` to opt in), and `WhenExhaustedAction.GROW` is deprecated.
+7. `org.im4java:im4java` is now `<scope>provided</scope>`—add it explicitly only if you use `io.github.sokwelabs.gmagick4j.im4java.*`, or migrate to `GMCommand`.
 
-## In-Process FFM Bindings (`gm4java-ffm`)
+## In-Process FFM Bindings (`gmagick4j-ffm`)
 
-`gm4java-ffm` provides Java 25 Foreign Function & Memory (FFM) bindings directly to `libGraphicsMagickWand` (opaque handle ABI — safe across Q8/Q16/Q32 builds) plus the minimal core lifecycle/resource API.
+`gmagick4j-ffm` provides Java 25 Foreign Function & Memory (FFM) bindings directly to `libGraphicsMagickWand` (opaque handle ABI — safe across Q8/Q16/Q32 builds) plus the minimal core lifecycle/resource API.
 
-### When to Choose `gm4java-ffm` vs `gm4java-client`
+### When to Choose `gmagick4j-ffm` vs `gmagick4j-client`
 
-- **Use `gm4java-client` (default)** for untrusted internet uploads: subprocess isolation ensures a malformed-image crash (`SIGSEGV`/`abort`) in a C image codec never takes down your JVM.
-- **Use `gm4java-ffm`** for high-throughput, zero-temp-file, zero-subprocess processing of trusted or pre-validated images.
+- **Use `gmagick4j-client` (default)** for untrusted internet uploads: subprocess isolation ensures a malformed-image crash (`SIGSEGV`/`abort`) in a C image codec never takes down your JVM.
+- **Use `gmagick4j-ffm`** for high-throughput, zero-temp-file, zero-subprocess processing of trusted or pre-validated images.
 
 ### JVM Flag & Library Discovery
 
 Because FFM calls native code, run Java 25 with:
 
 ```bash
---enable-native-access=org.gm4java.ffm
+--enable-native-access=io.github.sokwelabs.gmagick4j.ffm
 # or when running on the classpath / unnamed module:
 --enable-native-access=ALL-UNNAMED
 ```
 
-`gm4java-ffm` needs GraphicsMagick **1.3.47 or later**. With an older library, `GMFfm.isAvailable()` is `false` and `GMFfm.run(...)` throws `GMFfmUnavailableException` with the version it found. The packages of Ubuntu 24.04 and 26.04 and of Debian 12 and 13 are too old, including the `1.4 snapshot` of Debian 13. `gm4java` and `gm4java-client` have no such limit.
+`gmagick4j-ffm` needs GraphicsMagick **1.3.47 or later**. With an older library, `GMFfm.isAvailable()` is `false` and `GMFfm.run(...)` throws `GMFfmUnavailableException` with the version it found. The packages of Ubuntu 24.04 and 26.04 and of Debian 12 and 13 are too old, including the `1.4 snapshot` of Debian 13. `gmagick4j` and `gmagick4j-client` have no such limit.
 
 `NativeBindings` automatically searches standard macOS Homebrew/MacPorts and Linux multiarch directories, and detects builds compiled with `--enable-symbol-prefix` (`Gm*`-prefixed symbols). Override library paths explicitly via:
 
-- System properties: `-Dgm4java.ffm.libpath.core=/path/to/libGraphicsMagick.{so,dylib}` and `-Dgm4java.ffm.libpath.wand=/path/to/libGraphicsMagickWand.{so,dylib}`
-- Environment variables: `GM4JAVA_CORE_LIB` and `GM4JAVA_WAND_LIB`
+- System properties: `-Dgmagick4j.ffm.libpath.core=/path/to/libGraphicsMagick.{so,dylib}` and `-Dgmagick4j.ffm.libpath.wand=/path/to/libGraphicsMagickWand.{so,dylib}`
+- Environment variables: `GMAGICK4J_CORE_LIB` and `GMAGICK4J_WAND_LIB`
 
 ### Usage Example
 
@@ -359,28 +361,28 @@ byte[] thumb = GMFfm.run(session -> {
 
 Every `MagickWand`, `PixelWand`, and `DrawingWand` is deterministically bound to the session's `Arena.ofConfined()`, ensuring native memory is released when `GMFfm.run(...)` exits (and enforcing thread confinement). Call `session.allowUntrustedInput()` only if you explicitly need to bypass `ImageSniffer` format checks.
 
-### Regenerating Bindings (`gm4java-ffm-generator`)
+### Regenerating Bindings (`gmagick4j-ffm-generator`)
 
-The generated layers (`org.gm4java.ffm.raw`, `org.gm4java.ffm.enums`, and `*Base` classes in `org.gm4java.ffm.wand`) are committed to the repository so normal builds do not require `clang` or `jextract`. To upgrade GraphicsMagick versions or promote additional Wand functions from `wand-api-manifest.json` into fluent wrapper methods:
+The generated layers (`io.github.sokwelabs.gmagick4j.ffm.raw`, `io.github.sokwelabs.gmagick4j.ffm.enums`, and `*Base` classes in `io.github.sokwelabs.gmagick4j.ffm.wand`) are committed to the repository so normal builds do not require `clang` or `jextract`. To upgrade GraphicsMagick versions or promote additional Wand functions from `wand-api-manifest.json` into fluent wrapper methods:
 
 ```bash
-./gm4java-ffm-generator/regenerate.sh           # local clang + GM headers
-./gm4java-ffm-generator/regenerate.sh --docker  # pinned Debian container build
+./gmagick4j-ffm-generator/regenerate.sh           # local clang + GM headers
+./gmagick4j-ffm-generator/regenerate.sh --docker  # pinned Debian container build
 ```
 
-## Benchmarks (`gm4java-benchmarks`)
+## Benchmarks (`gmagick4j-benchmarks`)
 
-The `gm4java-benchmarks` module provides a JMH suite covering four workloads — `Identify`, `Resize`, `FanOut`, and `Concurrency` (1/4/8 threads) — comparing `GMClient` (warm `gm batch` and zero-temp-file streaming), `GMFfm`, and optional `vips-ffm` (`com.lopcode.vips-ffm:vips-ffm-core:1.11.2`).
+The `gmagick4j-benchmarks` module provides a JMH suite covering four workloads — `Identify`, `Resize`, `FanOut`, and `Concurrency` (1/4/8 threads) — comparing `GMClient` (warm `gm batch` and zero-temp-file streaming), `GMFfm`, and optional `vips-ffm` (`com.lopcode.vips-ffm:vips-ffm-core:1.11.2`).
 
 ### Running the Suite
 
 `vips-ffm` benchmarks live in separate classes, so GM-only runs never load `libvips` and normal Maven builds never require `libvips-dev`:
 
 ```bash
-mvn -pl gm4java-benchmarks -am package -DskipTests
+mvn -pl gmagick4j-benchmarks -am package -DskipTests
 java --enable-native-access=ALL-UNNAMED \
-  -cp "gm4java-benchmarks/target/classes:$(cat gm4java-benchmarks/target/runtime.classpath)" \
-  org.gm4java.benchmarks.BenchmarkRunner --quick
+  -cp "gmagick4j-benchmarks/target/classes:$(cat gmagick4j-benchmarks/target/runtime.classpath)" \
+  io.github.sokwelabs.gmagick4j.benchmarks.BenchmarkRunner --quick
 ```
 
 Supported runner modes:
