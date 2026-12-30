@@ -35,6 +35,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Stream;
 
 import javax.imageio.ImageIO;
@@ -137,6 +139,52 @@ class GMClientHeifAndLimitsTest {
         } finally {
             release.countDown();
         }
+        assertSpoolIsEmpty();
+    }
+
+    /** The stream never ends and ignores the interrupt, so only the closed file can stop the copy. */
+    @Test
+    void copyStopsAfterTheTimeout() throws Exception {
+        AtomicLong reads = new AtomicLong();
+        InputStream head = new ByteArrayInputStream(fixture("rotated.avif"));
+        InputStream endless = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                return Math.max(0, head.read());
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws IOException {
+                reads.incrementAndGet();
+                LockSupport.parkNanos(1_000_000L);
+                int count = head.read(buffer, offset, length);
+                return count < 0 ? 1 : count;
+            }
+        };
+        GMRecipe recipe = GMRecipe.builder()
+                .outputFormat(ImageFormat.JPEG).timeout(Duration.ofMillis(100)).build();
+        try (GMClient client = client()) {
+            assertThat(client.transform(endless, new ByteArrayOutputStream(), recipe))
+                    .isInstanceOf(GMResult.TimedOut.class);
+        }
+        Thread.sleep(200);
+        long afterTimeout = reads.get();
+        Thread.sleep(200);
+        assertThat(reads.get()).isEqualTo(afterTimeout);
+        assertSpoolIsEmpty();
+    }
+
+    /** With a timeout this short, the file can be removed before the copy starts. It must not come back. */
+    @Test
+    void removedFileIsNotMadeAgain() throws Exception {
+        byte[] avif = fixture("rotated.avif");
+        GMRecipe recipe = GMRecipe.builder().outputFormat(ImageFormat.JPEG).timeout(Duration.ofNanos(1)).build();
+        try (GMClient client = client()) {
+            for (int i = 0; i < 200; i++) {
+                assertThat(client.transform(avif, recipe)).isInstanceOf(GMResult.TimedOut.class);
+            }
+        }
+        Thread.sleep(200);
         assertSpoolIsEmpty();
     }
 

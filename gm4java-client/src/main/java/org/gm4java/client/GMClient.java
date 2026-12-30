@@ -18,14 +18,15 @@ package org.gm4java.client;
 import org.jspecify.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -586,27 +587,35 @@ public final class GMClient implements AutoCloseable {
         }
     }
 
-    /** Copies on a virtual thread, so a stalled {@code input} cannot hold the caller. Returns the failure, if any. */
+    /**
+     * Copies on a virtual thread, so a stalled {@code input} cannot hold the caller. Returns the failure, if any.
+     * This method opens the existing file and closes it before it returns. A copy that is late then fails at its next
+     * write, and cannot make the file again after its removal.
+     */
     private static <T> Optional<GMResult<T>> spool(InputStream input, Path file, Duration timeout) {
         AtomicReference<@Nullable IOException> error = new AtomicReference<>();
-        Thread copier = Thread.ofVirtual().name("gm4java-spool").start(() -> {
-            try (OutputStream out = new FileOutputStream(file.toFile())) {
-                input.transferTo(out);
-            } catch (IOException e) {
-                error.set(e);
-            }
-        });
-        try {
-            if (!timeout.isPositive()) {
-                copier.join();
-            } else if (!copier.join(timeout)) {
+        try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+            Thread copier = Thread.ofVirtual().name("gm4java-spool").start(() -> {
+                try {
+                    input.transferTo(out);
+                } catch (IOException e) {
+                    error.set(e);
+                }
+            });
+            try {
+                if (!timeout.isPositive()) {
+                    copier.join();
+                } else if (!copier.join(timeout)) {
+                    copier.interrupt();
+                    return Optional.of(new GMResult.TimedOut<>(timeout, SPOOL_TIMEOUT_MESSAGE + timeout));
+                }
+            } catch (InterruptedException e) {
                 copier.interrupt();
-                return Optional.of(new GMResult.TimedOut<>(timeout, SPOOL_TIMEOUT_MESSAGE + timeout));
+                Thread.currentThread().interrupt();
+                return Optional.of(new GMResult.Failed<>("Interrupted copying the image stream", e));
             }
-        } catch (InterruptedException e) {
-            copier.interrupt();
-            Thread.currentThread().interrupt();
-            return Optional.of(new GMResult.Failed<>("Interrupted copying the image stream", e));
+        } catch (IOException e) {
+            return Optional.of(new GMResult.Failed<>("Unable to write the image to a temporary file", e));
         }
         IOException failure = error.get();
         return failure == null
