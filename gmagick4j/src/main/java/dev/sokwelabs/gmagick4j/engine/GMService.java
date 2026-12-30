@@ -16,13 +16,12 @@
  */
 package dev.sokwelabs.gmagick4j.engine;
 
+import dev.sokwelabs.gmagick4j.client.GMClient;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -147,7 +146,7 @@ public interface GMService extends GMExecutor, AutoCloseable {
      * @return the resolved executable path, or {@link Optional#empty()} if not found
      */
     static Optional<Path> findExecutable() {
-        return GMExecutableFinder.findExecutable(List.of());
+        return GMClient.findExecutable();
     }
 
     /**
@@ -165,8 +164,7 @@ public interface GMService extends GMExecutor, AutoCloseable {
      *             if {@code extraCandidates} or any element is null
      */
     static Optional<Path> findExecutable(String... extraCandidates) {
-        Objects.requireNonNull(extraCandidates, "extraCandidates");
-        return GMExecutableFinder.findExecutable(Arrays.asList(extraCandidates));
+        return GMClient.findExecutable(extraCandidates);
     }
 
     /**
@@ -184,6 +182,6 @@ public interface GMService extends GMExecutor, AutoCloseable {
      *             if {@code extraCandidates} or any element is null
      */
     static Optional<Path> findExecutable(List<String> extraCandidates) {
-        return GMExecutableFinder.findExecutable(extraCandidates);
+        return GMClient.findExecutable(extraCandidates);
     }
 }
