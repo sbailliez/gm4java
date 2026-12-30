@@ -50,12 +50,12 @@ public class GMConnectionPoolConfig {
 
     static final String ENV_OMP_NUM_THREADS = "OMP_NUM_THREADS";
     static final String ENV_MAGICK_TMPDIR = "MAGICK_TMPDIR";
-    static final String ENV_MAGICK_MEMORY_LIMIT = "MAGICK_MEMORY_LIMIT";
-    static final String ENV_MAGICK_MAP_LIMIT = "MAGICK_MAP_LIMIT";
-    static final String ENV_MAGICK_DISK_LIMIT = "MAGICK_DISK_LIMIT";
-    static final String ENV_MAGICK_PIXELS_LIMIT = "MAGICK_PIXELS_LIMIT";
-    static final String ENV_MAGICK_WIDTH_LIMIT = "MAGICK_WIDTH_LIMIT";
-    static final String ENV_MAGICK_HEIGHT_LIMIT = "MAGICK_HEIGHT_LIMIT";
+    static final String ENV_MAGICK_LIMIT_MEMORY = "MAGICK_LIMIT_MEMORY";
+    static final String ENV_MAGICK_LIMIT_MAP = "MAGICK_LIMIT_MAP";
+    static final String ENV_MAGICK_LIMIT_DISK = "MAGICK_LIMIT_DISK";
+    static final String ENV_MAGICK_LIMIT_PIXELS = "MAGICK_LIMIT_PIXELS";
+    static final String ENV_MAGICK_LIMIT_WIDTH = "MAGICK_LIMIT_WIDTH";
+    static final String ENV_MAGICK_LIMIT_HEIGHT = "MAGICK_LIMIT_HEIGHT";
 
     private static final Duration MIN_MILLIS_DURATION = Duration.ofMillis(Long.MIN_VALUE);
     private static final Duration MAX_MILLIS_DURATION = Duration.ofMillis(Long.MAX_VALUE);
@@ -717,63 +717,63 @@ public class GMConnectionPoolConfig {
     }
 
     /**
-     * Sets {@code MAGICK_MEMORY_LIMIT} for spawned GraphicsMagick processes (for example {@code "256MiB"}).
+     * Sets {@code MAGICK_LIMIT_MEMORY} for spawned GraphicsMagick processes (for example {@code "256MiB"}).
      *
      * @param limit
      *            memory limit specification
      */
     public void setMemoryLimit(String limit) {
-        putEnvironment(ENV_MAGICK_MEMORY_LIMIT, limit);
+        putEnvironment(ENV_MAGICK_LIMIT_MEMORY, limit);
     }
 
     /**
-     * Sets {@code MAGICK_MAP_LIMIT} for spawned GraphicsMagick processes (for example {@code "512MiB"}).
+     * Sets {@code MAGICK_LIMIT_MAP} for spawned GraphicsMagick processes (for example {@code "512MiB"}).
      *
      * @param limit
      *            memory-map limit specification
      */
     public void setMapLimit(String limit) {
-        putEnvironment(ENV_MAGICK_MAP_LIMIT, limit);
+        putEnvironment(ENV_MAGICK_LIMIT_MAP, limit);
     }
 
     /**
-     * Sets {@code MAGICK_DISK_LIMIT} for spawned GraphicsMagick processes (for example {@code "1GiB"}).
+     * Sets {@code MAGICK_LIMIT_DISK} for spawned GraphicsMagick processes (for example {@code "1GiB"}).
      *
      * @param limit
      *            disk limit specification
      */
     public void setDiskLimit(String limit) {
-        putEnvironment(ENV_MAGICK_DISK_LIMIT, limit);
+        putEnvironment(ENV_MAGICK_LIMIT_DISK, limit);
     }
 
     /**
-     * Sets {@code MAGICK_PIXELS_LIMIT} for spawned GraphicsMagick processes (for example {@code "100MP"}).
+     * Sets {@code MAGICK_LIMIT_PIXELS} for spawned GraphicsMagick processes (for example {@code "100MP"}).
      *
      * @param limit
      *            pixel count limit specification
      */
     public void setPixelsLimit(String limit) {
-        putEnvironment(ENV_MAGICK_PIXELS_LIMIT, limit);
+        putEnvironment(ENV_MAGICK_LIMIT_PIXELS, limit);
     }
 
     /**
-     * Sets {@code MAGICK_WIDTH_LIMIT} for spawned GraphicsMagick processes (for example {@code "10KP"}).
+     * Sets {@code MAGICK_LIMIT_WIDTH} for spawned GraphicsMagick processes (for example {@code "10KP"}).
      *
      * @param limit
      *            image width limit specification
      */
     public void setWidthLimit(String limit) {
-        putEnvironment(ENV_MAGICK_WIDTH_LIMIT, limit);
+        putEnvironment(ENV_MAGICK_LIMIT_WIDTH, limit);
     }
 
     /**
-     * Sets {@code MAGICK_HEIGHT_LIMIT} for spawned GraphicsMagick processes (for example {@code "10KP"}).
+     * Sets {@code MAGICK_LIMIT_HEIGHT} for spawned GraphicsMagick processes (for example {@code "10KP"}).
      *
      * @param limit
      *            image height limit specification
      */
     public void setHeightLimit(String limit) {
-        putEnvironment(ENV_MAGICK_HEIGHT_LIMIT, limit);
+        putEnvironment(ENV_MAGICK_LIMIT_HEIGHT, limit);
     }
 
     static long safeToMillis(Duration duration) {

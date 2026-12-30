@@ -282,27 +282,27 @@ public final class GMClientConfig {
         }
 
         public Builder memoryLimit(String limit) {
-            return environment("MAGICK_MEMORY_LIMIT", limit);
+            return environment("MAGICK_LIMIT_MEMORY", limit);
         }
 
         public Builder mapLimit(String limit) {
-            return environment("MAGICK_MAP_LIMIT", limit);
+            return environment("MAGICK_LIMIT_MAP", limit);
         }
 
         public Builder diskLimit(String limit) {
-            return environment("MAGICK_DISK_LIMIT", limit);
+            return environment("MAGICK_LIMIT_DISK", limit);
         }
 
         public Builder pixelsLimit(String limit) {
-            return environment("MAGICK_PIXELS_LIMIT", limit);
+            return environment("MAGICK_LIMIT_PIXELS", limit);
         }
 
         public Builder widthLimit(String limit) {
-            return environment("MAGICK_WIDTH_LIMIT", limit);
+            return environment("MAGICK_LIMIT_WIDTH", limit);
         }
 
         public Builder heightLimit(String limit) {
-            return environment("MAGICK_HEIGHT_LIMIT", limit);
+            return environment("MAGICK_LIMIT_HEIGHT", limit);
         }
 
         public Builder environment(String name, String value) {

@@ -362,12 +362,12 @@ class GMConnectionPoolTest {
         assertThat(config2.getEnvironment())
                 .containsEntry("OMP_NUM_THREADS", "1")
                 .containsEntry("MAGICK_TMPDIR", "/tmp")
-                .containsEntry("MAGICK_MEMORY_LIMIT", "256MiB")
-                .containsEntry("MAGICK_MAP_LIMIT", "512MiB")
-                .containsEntry("MAGICK_DISK_LIMIT", "1GiB")
-                .containsEntry("MAGICK_PIXELS_LIMIT", "100MP")
-                .containsEntry("MAGICK_WIDTH_LIMIT", "10KP")
-                .containsEntry("MAGICK_HEIGHT_LIMIT", "10KP")
+                .containsEntry("MAGICK_LIMIT_MEMORY", "256MiB")
+                .containsEntry("MAGICK_LIMIT_MAP", "512MiB")
+                .containsEntry("MAGICK_LIMIT_DISK", "1GiB")
+                .containsEntry("MAGICK_LIMIT_PIXELS", "100MP")
+                .containsEntry("MAGICK_LIMIT_WIDTH", "10KP")
+                .containsEntry("MAGICK_LIMIT_HEIGHT", "10KP")
                 .containsEntry("CUSTOM", "value");
 
         assertThatThrownBy(() -> config2.setOpenMpThreads(0)).isInstanceOf(IllegalArgumentException.class);
@@ -401,7 +401,7 @@ class GMConnectionPoolTest {
                 .build();
         assertThat(merged.getEnvironment())
                 .containsEntry("OMP_NUM_THREADS", "1")
-                .containsEntry("MAGICK_MEMORY_LIMIT", "256MiB")
+                .containsEntry("MAGICK_LIMIT_MEMORY", "256MiB")
                 .containsEntry("CUSTOM", "value");
     }
 

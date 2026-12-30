@@ -163,8 +163,8 @@ class SimpleGMServiceTest extends AbstractGMConnectionTest {
     void environmentAndVersionAndMaxOutputChars_workAsExpected() throws Exception {
         sut.putEnvironment("OMP_NUM_THREADS", "1");
         assertThat(sut.getEnvironment()).containsEntry("OMP_NUM_THREADS", "1");
-        sut.setEnvironment(java.util.Map.of("MAGICK_MEMORY_LIMIT", "128MiB"));
-        assertThat(sut.getEnvironment()).containsOnlyKeys("MAGICK_MEMORY_LIMIT");
+        sut.setEnvironment(java.util.Map.of("MAGICK_LIMIT_MEMORY", "128MiB"));
+        assertThat(sut.getEnvironment()).containsOnlyKeys("MAGICK_LIMIT_MEMORY");
 
         sut.setMaxOutputChars(4096);
         assertThat(sut.getMaxOutputChars()).isEqualTo(4096);
