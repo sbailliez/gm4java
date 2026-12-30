@@ -1,0 +1,44 @@
+name: Install GraphicsMagick
+description: Builds a pinned GraphicsMagick release, or restores it from the cache
+
+runs:
+  using: composite
+  steps:
+    - name: Install image libraries
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends build-essential curl xz-utils \
+          libjpeg-dev libpng-dev libtiff-dev libwebp-dev libfreetype-dev liblcms2-dev libxml2-dev zlib1g-dev \
+          libheif-dev libheif-plugin-libde265 libheif-plugin-aomdec
+
+    - name: Identify the runner image
+      id: image
+      shell: bash
+      run: |
+        . /etc/os-release
+        echo "id=${ID}-${VERSION_ID}-$(uname -m)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore GraphicsMagick
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ~/graphicsmagick
+        key: graphicsmagick-${{ steps.image.outputs.id }}-${{ hashFiles('.github/actions/graphicsmagick/*') }}
+
+    - name: Build GraphicsMagick
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: .github/actions/graphicsmagick/build.sh "$HOME/graphicsmagick"
+
+    - name: Select and check GraphicsMagick
+      shell: bash
+      run: |
+        PREFIX="$HOME/graphicsmagick"
+        echo "$PREFIX/bin" >> "$GITHUB_PATH"
+        echo "GM4JAVA_CORE_LIB=$PREFIX/lib/libGraphicsMagick.so" >> "$GITHUB_ENV"
+        echo "GM4JAVA_WAND_LIB=$PREFIX/lib/libGraphicsMagickWand.so" >> "$GITHUB_ENV"
+        "$PREFIX/bin/gm" version | head -1
+        for f in rotated.heic rotated.avif; do
+          "$PREFIX/bin/gm" convert "heif:gm4java-client/src/test/resources/$f" null:
+        done

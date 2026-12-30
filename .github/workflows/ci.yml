@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
 
@@ -19,7 +19,7 @@ jobs:
           cache: maven
 
       - name: Install GraphicsMagick
-        run: sudo apt-get update && sudo apt-get install -y graphicsmagick libgraphicsmagick1-dev
+        uses: ./.github/actions/graphicsmagick
 
       - name: Verify build, static analysis, tests, coverage, packaging, and Checkstyle
         run: mvn -B verify -Dgm4java.ffm.requireNative=true
