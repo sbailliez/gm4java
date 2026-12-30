@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -118,6 +119,46 @@ class ImageSnifferTest {
                 .isEqualTo(ImageFormat.UNKNOWN);
         assertThatThrownBy(() -> ImageSniffer.sniff(new byte[4], 3, 4))
                 .isInstanceOf(IndexOutOfBoundsException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"})
+    void sniff_detectsEachHeifBrand(String brand) {
+        assertThat(ImageSniffer.sniff(ftyp(brand, "mif1", "heic"))).isEqualTo(ImageFormat.HEIF);
+    }
+
+    @Test
+    void sniff_readsCompatibleBrandsOfGenericHeifContainer() {
+        byte[] avif = ftyp("mif1", "miaf", "avif");
+        assertThat(ImageSniffer.sniff(avif)).isEqualTo(ImageFormat.AVIF);
+        assertThat(ImageSniffer.sniff(ftyp("msf1", "avis"))).isEqualTo(ImageFormat.AVIF);
+
+        // Offsets are relative to the slice
+        byte[] padded = new byte[avif.length + 3];
+        System.arraycopy(avif, 0, padded, 3, avif.length);
+        assertThat(ImageSniffer.sniff(padded, 3, avif.length)).isEqualTo(ImageFormat.AVIF);
+
+        // A brand after the end of the box, or cut off, does not count
+        assertThat(ImageSniffer.sniff(avif, 0, 23)).isEqualTo(ImageFormat.HEIF);
+        avif[3] = 20;
+        assertThat(ImageSniffer.sniff(avif)).isEqualTo(ImageFormat.HEIF);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "<!-- made by a tool -->\n<svg>",
+            "<!DOCTYPE svg PUBLIC \"x\">\n<svg>",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<!-- made by a tool -->\n<svg>"
+    })
+    void sniff_detectsSvgAfterPrologue(String svg) {
+        assertThat(ImageSniffer.sniff(svg.getBytes(StandardCharsets.UTF_8))).isEqualTo(ImageFormat.SVG);
+    }
+
+    /** An ftyp box: size, major brand, version, compatible brands. */
+    private static byte[] ftyp(String major, String... compatible) {
+        String brands = String.join("", compatible);
+        return ("\0\0\0" + (char) (16 + brands.length()) + "ftyp" + major + "\0\0\0\0" + brands)
+                .getBytes(StandardCharsets.ISO_8859_1);
     }
 
     @ParameterizedTest

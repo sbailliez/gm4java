@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Pure-Java magic-byte sniffer for detecting safe raster image formats and rejecting disguised active/document
@@ -32,7 +33,7 @@ public final class ImageSniffer {
     /**
      * Number of leading bytes inspected during sniffing.
      */
-    public static final int HEADER_BYTES = 64;
+    public static final int HEADER_BYTES = 256;
 
     private static final int BYTE_MASK = 0xFF;
     private static final int JPEG_MIN = 3;
@@ -60,6 +61,14 @@ public final class ImageSniffer {
     private static final int BRAND_OFFSET = 8;
     private static final int BRAND_LENGTH = 4;
     private static final int ISOBMFF_MIN = 12;
+    private static final int COMPATIBLE_BRANDS_OFFSET = 16;
+    private static final int BOX_SIZE_HIGH = 2;
+    private static final int BOX_SIZE_LOW = 3;
+    private static final Set<String> AVIF_BRANDS = Set.of("avif", "avis");
+    private static final Set<String> HEIC_BRANDS =
+            Set.of("heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs");
+    /** Brands of any HEIF container. An AVIF file can start with them and name {@code avif} after them. */
+    private static final Set<String> CONTAINER_BRANDS = Set.of("mif1", "msf1");
 
     private static final int BOM_0 = 0xEF;
     private static final int BOM_1 = 0xBB;
@@ -163,15 +172,36 @@ public final class ImageSniffer {
                 && data[offset] == 0
                 && data[offset + 1] == 0
                 && matchesAt(data, offset + FTYP_OFFSET, len - FTYP_OFFSET, FTYP_SIG)) {
-            String brand = new String(data, offset + BRAND_OFFSET, BRAND_LENGTH, StandardCharsets.US_ASCII)
-                    .toLowerCase(Locale.ROOT);
-            return switch (brand) {
-                case "avif", "avis" -> ImageFormat.AVIF;
-                case "heic", "heix", "hevc", "hevx", "mif1", "msf1" -> ImageFormat.HEIF;
-                default -> ImageFormat.UNKNOWN;
-            };
+            return sniffHeifFamily(data, offset, len);
         }
         return ImageFormat.UNKNOWN;
+    }
+
+    /** Returns AVIF, HEIF, or UNKNOWN, because MP4 and MOV videos use the same container. */
+    private static ImageFormat sniffHeifFamily(byte[] data, int offset, int len) {
+        String major = brandAt(data, offset + BRAND_OFFSET);
+        if (AVIF_BRANDS.contains(major)) {
+            return ImageFormat.AVIF;
+        }
+        if (HEIC_BRANDS.contains(major)) {
+            return ImageFormat.HEIF;
+        }
+        if (!CONTAINER_BRANDS.contains(major)) {
+            return ImageFormat.UNKNOWN;
+        }
+        int boxSize = (data[offset + BOX_SIZE_HIGH] & BYTE_MASK) << Byte.SIZE
+                | data[offset + BOX_SIZE_LOW] & BYTE_MASK;
+        int end = Math.min(boxSize, len);
+        for (int at = COMPATIBLE_BRANDS_OFFSET; at + BRAND_LENGTH <= end; at += BRAND_LENGTH) {
+            if (AVIF_BRANDS.contains(brandAt(data, offset + at))) {
+                return ImageFormat.AVIF;
+            }
+        }
+        return ImageFormat.HEIF;
+    }
+
+    private static String brandAt(byte[] data, int at) {
+        return new String(data, at, BRAND_LENGTH, StandardCharsets.US_ASCII).toLowerCase(Locale.ROOT);
     }
 
     private static ImageFormat sniffText(byte[] data, int offset, int len) {
@@ -203,8 +233,12 @@ public final class ImageSniffer {
         if (text.startsWith("<!doctype html") || text.startsWith("<html")) {
             return ImageFormat.HTML;
         }
-        if (text.startsWith("<?xml")) {
-            return text.contains("<svg") ? ImageFormat.SVG : ImageFormat.XML;
+        boolean xml = text.startsWith("<?xml");
+        if ((xml || text.startsWith("<!--") || text.startsWith("<!doctype svg")) && text.contains("<svg")) {
+            return ImageFormat.SVG;
+        }
+        if (xml) {
+            return ImageFormat.XML;
         }
         if (text.startsWith("push graphic-context")) {
             return ImageFormat.MVG;
