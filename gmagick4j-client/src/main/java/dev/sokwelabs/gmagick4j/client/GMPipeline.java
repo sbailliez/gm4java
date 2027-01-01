@@ -41,7 +41,6 @@ import java.util.Optional;
  */
 public final class GMPipeline {
 
-    private static final int SHRINK_HINT_MULTIPLIER = 2;
     private static final double MAX_QUALITY = 100.0;
 
     private record Step(boolean isWrite, List<String> args, @Nullable ImageFormat format, @Nullable Path outputPath) {
@@ -103,22 +102,22 @@ public final class GMPipeline {
      * @return immutable command argument list
      */
     public List<String> toCommandList(ImageFormat inputFormat) {
+        return toCommandList(inputFormat, true);
+    }
+
+    Optional<ShrinkHint> shrinkHint(ImageFormat inputFormat) {
+        return ShrinkHint.of(autoSizeHint, inputFormat, maxResizeWidth, maxResizeHeight);
+    }
+
+    List<String> toCommandList(ImageFormat inputFormat, boolean useShrinkHint) {
         Objects.requireNonNull(inputFormat, "inputFormat");
         List<String> cmd = new ArrayList<>();
         cmd.add("convert");
-        if (autoSizeHint && inputFormat == ImageFormat.JPEG && (maxResizeWidth > 0 || maxResizeHeight > 0)) {
-            cmd.add("-size");
-            if (maxResizeWidth > 0 && maxResizeHeight > 0) {
-                long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
-                long hintH = Math.min(Integer.MAX_VALUE, (long) maxResizeHeight * SHRINK_HINT_MULTIPLIER);
-                cmd.add(hintW + "x" + hintH);
-            } else if (maxResizeWidth > 0) {
-                long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
-                cmd.add(hintW + "x");
-            } else {
-                long hintH = Math.min(Integer.MAX_VALUE, (long) maxResizeHeight * SHRINK_HINT_MULTIPLIER);
-                cmd.add("x" + hintH);
-            }
+        if (useShrinkHint) {
+            shrinkHint(inputFormat).ifPresent(hint -> {
+                cmd.add("-size");
+                cmd.add(hint.argument());
+            });
         }
         cmd.add(GMRecipe.formatInputArg(inputFormat, source.toString(), singleFrameOnly));
         cmd.addAll(GMRecipe.inputNormalization(inputFormat));

@@ -17,6 +17,7 @@ package dev.sokwelabs.gmagick4j.client;
 
 import org.jspecify.annotations.Nullable;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -34,7 +35,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -54,7 +57,7 @@ import java.util.regex.Pattern;
 public final class GMClient implements AutoCloseable {
 
     private static final String SPOOL_PREFIX = "gmagick4j-";
-    private static final String SPOOL_TIMEOUT_MESSAGE = "Reading the image stream timed out after ";
+    private static final String READ_TIMEOUT_MESSAGE = "Reading the image stream timed out after ";
     private static final int MAX_VERSION_BYTES = 4096;
     private static final long VERSION_TIMEOUT_SECONDS = 10L;
     private static final Pattern VERSION_LINE_PATTERN = Pattern.compile("^GraphicsMagick\\s+(\\S+)");
@@ -296,9 +299,11 @@ public final class GMClient implements AutoCloseable {
         Objects.requireNonNull(recipe, "recipe");
         return observe(ClientExecutionListener.Lane.SLOW, "transform", () -> {
             ImageFormat sniffed = ImageFormat.UNKNOWN;
+            boolean useShrinkHint = true;
             if (config.sniffInputs()) {
                 try {
                     sniffed = ImageSniffer.sniff(input);
+                    useShrinkHint = canShrink(recipe.shrinkHint(sniffed), input);
                 } catch (IOException e) {
                     return new GMResult.InvalidImage<>("Unable to read image file: " + input, e);
                 }
@@ -311,7 +316,8 @@ public final class GMClient implements AutoCloseable {
                     sniffed,
                     GMRecipe.formatInputArg(sniffed, input.toString(), recipe.singleFrameOnly()),
                     GMRecipe.formatOutputArg(recipe.outputFormat().orElse(null), output.toString()),
-                    recipe);
+                    recipe,
+                    useShrinkHint);
             Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
             return mapOk(slowLane.execute(cmd, timeout), output);
         });
@@ -345,9 +351,7 @@ public final class GMClient implements AutoCloseable {
             if (outFormat == null) {
                 return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
             }
-            return withSource(sniffed, recipe.timeout().orElse(config.slowLaneTimeout()), (source, stdin, timeout) ->
-                    streaming.executeToBytes(
-                            buildStreamCommand(sniffed.format(), source, outFormat, recipe), stdin, timeout));
+            return transformStream(sniffed, outFormat, recipe, streaming::executeToBytes);
         });
     }
 
@@ -383,9 +387,8 @@ public final class GMClient implements AutoCloseable {
             if (outFormat == null) {
                 return new GMResult.InvalidImage<>("Unable to determine output format for streaming transform", null);
             }
-            return withSource(sniffed, recipe.timeout().orElse(config.slowLaneTimeout()), (source, stdin, timeout) ->
-                    streaming.executeToStream(
-                            buildStreamCommand(sniffed.format(), source, outFormat, recipe), stdin, output, timeout));
+            return transformStream(sniffed, outFormat, recipe, (command, stdin, timeout) ->
+                    streaming.executeToStream(command, stdin, output, timeout));
         });
     }
 
@@ -400,9 +403,11 @@ public final class GMClient implements AutoCloseable {
         Objects.requireNonNull(pipeline, "pipeline");
         return observe(ClientExecutionListener.Lane.SLOW, "pipeline", () -> {
             ImageFormat sniffed = ImageFormat.UNKNOWN;
+            boolean useShrinkHint = true;
             if (config.sniffInputs()) {
                 try {
                     sniffed = ImageSniffer.sniff(pipeline.source());
+                    useShrinkHint = canShrink(pipeline.shrinkHint(sniffed), pipeline.source());
                 } catch (IOException e) {
                     return new GMResult.InvalidImage<>("Unable to read image file: " + pipeline.source(), e);
                 }
@@ -411,7 +416,7 @@ public final class GMClient implements AutoCloseable {
                             "Rejected unsupported or unsafe image format: " + sniffed, null);
                 }
             }
-            List<String> cmd = pipeline.toCommandList(sniffed);
+            List<String> cmd = pipeline.toCommandList(sniffed, useShrinkHint);
             Duration timeout = pipeline.timeout().orElse(config.slowLaneTimeout());
             return mapOk(slowLane.execute(cmd, timeout), pipeline.outputs());
         });
@@ -478,25 +483,30 @@ public final class GMClient implements AutoCloseable {
             ImageFormat inputFormat,
             String source,
             ImageFormat outputFormat,
-            GMRecipe recipe) {
+            GMRecipe recipe,
+            boolean useShrinkHint) {
         return buildRecipeCommand(
                 inputFormat,
                 GMRecipe.formatInputArg(inputFormat, source, recipe.singleFrameOnly()),
                 GMRecipe.formatOutputArg(outputFormat, "-"),
-                recipe);
+                recipe,
+                useShrinkHint);
     }
 
     private static List<String> buildRecipeCommand(
             ImageFormat inputFormat,
             String inputArg,
             String outputArg,
-            GMRecipe recipe) {
+            GMRecipe recipe,
+            boolean useShrinkHint) {
         List<String> cmd = new ArrayList<>();
         cmd.add("convert");
-        recipe.resolveSizeHint(inputFormat).ifPresent(hint -> {
-            cmd.add("-size");
-            cmd.add(hint);
-        });
+        if (useShrinkHint || recipe.shrinkHint(inputFormat).isEmpty()) {
+            recipe.resolveSizeHint(inputFormat).ifPresent(hint -> {
+                cmd.add("-size");
+                cmd.add(hint);
+            });
+        }
         cmd.add(inputArg);
         cmd.addAll(GMRecipe.inputNormalization(inputFormat));
         cmd.addAll(recipe.operations());
@@ -538,6 +548,16 @@ public final class GMClient implements AutoCloseable {
         GMResult<T> run(String source, InputStream stdin, Duration timeout);
     }
 
+    @FunctionalInterface
+    private interface StreamAction<T> {
+        GMResult<T> run(List<String> command, InputStream stdin, Duration timeout);
+    }
+
+    @FunctionalInterface
+    private interface ReadAction {
+        void run() throws IOException;
+    }
+
     /**
      * Runs {@code action} with standard input as its source, or with a temporary file for a HEIF container, which some
      * versions of GraphicsMagick cannot read from standard input. The copy to the file counts in {@code timeout}.
@@ -558,17 +578,49 @@ public final class GMClient implements AutoCloseable {
             if (failure.isPresent()) {
                 return failure.get();
             }
-            Duration remaining = timeout;
-            if (timeout.isPositive()) {
-                remaining = timeout.minusNanos(System.nanoTime() - start);
-                if (!remaining.isPositive()) {
-                    return new GMResult.TimedOut<>(timeout, SPOOL_TIMEOUT_MESSAGE + timeout);
-                }
-            }
-            return action.run(file.toString(), InputStream.nullInputStream(), remaining);
+            return runWithRemaining(start, timeout, remaining ->
+                    action.run(file.toString(), InputStream.nullInputStream(), remaining));
         } finally {
             deleteSpoolFile(file);
         }
+    }
+
+    private static <T> GMResult<T> runWithRemaining(
+            long start, Duration timeout, Function<Duration, GMResult<T>> action) {
+        if (!timeout.isPositive()) {
+            return action.apply(timeout);
+        }
+        Duration remaining = timeout.minusNanos(System.nanoTime() - start);
+        return remaining.isPositive()
+                ? action.apply(remaining)
+                : new GMResult.TimedOut<>(timeout, READ_TIMEOUT_MESSAGE + timeout);
+    }
+
+    /**
+     * Runs the recipe on a stream. If the recipe has an automatic size hint, this method first reads the header of the
+     * JPEG, and {@code gm} then gets the same bytes again. That time counts in the timeout.
+     */
+    private <T> GMResult<T> transformStream(
+            SniffedStream sniffed, ImageFormat outFormat, GMRecipe recipe, StreamAction<T> action) {
+        Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
+        Optional<ShrinkHint> hint = recipe.shrinkHint(sniffed.format()).filter(ShrinkHint::needsImageSize);
+        if (hint.isEmpty()) {
+            return withSource(sniffed, timeout, (source, stdin, remaining) -> action.run(
+                    buildStreamCommand(sniffed.format(), source, outFormat, recipe, true), stdin, remaining));
+        }
+        long start = System.nanoTime();
+        InputStream replay = new BufferedInputStream(sniffed.replay());
+        AtomicBoolean fits = new AtomicBoolean();
+        Optional<GMResult<T>> failure = readInput(() -> {
+            replay.mark(JpegSize.MAX_HEADER_BYTES);
+            fits.set(JpegSize.read(replay).filter(hint.get()::fits).isPresent());
+            replay.reset();
+        }, timeout);
+        if (failure.isPresent()) {
+            return failure.get();
+        }
+        return runWithRemaining(start, timeout, remaining -> action.run(
+                buildStreamCommand(sniffed.format(), "-", outFormat, recipe, fits.get()), replay, remaining));
     }
 
     private Path createSpoolFile() throws IOException {
@@ -588,39 +640,52 @@ public final class GMClient implements AutoCloseable {
     }
 
     /**
-     * Copies on a virtual thread, so a stalled {@code input} cannot hold the caller. Returns the failure, if any.
+     * Copies {@code input} to {@code file}. Returns the failure, if any.
      * This method opens the existing file and closes it before it returns. A copy that is late then fails at its next
      * write, and cannot make the file again after its removal.
      */
     private static <T> Optional<GMResult<T>> spool(InputStream input, Path file, Duration timeout) {
-        AtomicReference<@Nullable IOException> error = new AtomicReference<>();
         try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-            Thread copier = Thread.ofVirtual().name("gmagick4j-spool").start(() -> {
-                try {
-                    input.transferTo(out);
-                } catch (IOException e) {
-                    error.set(e);
-                }
-            });
-            try {
-                if (!timeout.isPositive()) {
-                    copier.join();
-                } else if (!copier.join(timeout)) {
-                    copier.interrupt();
-                    return Optional.of(new GMResult.TimedOut<>(timeout, SPOOL_TIMEOUT_MESSAGE + timeout));
-                }
-            } catch (InterruptedException e) {
-                copier.interrupt();
-                Thread.currentThread().interrupt();
-                return Optional.of(new GMResult.Failed<>("Interrupted copying the image stream", e));
-            }
+            return readInput(() -> input.transferTo(out), timeout);
         } catch (IOException e) {
             return Optional.of(new GMResult.Failed<>("Unable to write the image to a temporary file", e));
+        }
+    }
+
+    /** Reads on a virtual thread, so a stalled input cannot hold the caller. Returns the failure, if any. */
+    private static <T> Optional<GMResult<T>> readInput(ReadAction action, Duration timeout) {
+        AtomicReference<@Nullable IOException> error = new AtomicReference<>();
+        Thread reader = Thread.ofVirtual().name("gmagick4j-read").start(() -> {
+            try {
+                action.run();
+            } catch (IOException e) {
+                error.set(e);
+            }
+        });
+        try {
+            if (!timeout.isPositive()) {
+                reader.join();
+            } else if (!reader.join(timeout)) {
+                reader.interrupt();
+                return Optional.of(new GMResult.TimedOut<>(timeout, READ_TIMEOUT_MESSAGE + timeout));
+            }
+        } catch (InterruptedException e) {
+            reader.interrupt();
+            Thread.currentThread().interrupt();
+            return Optional.of(new GMResult.Failed<>("Interrupted reading the image stream", e));
         }
         IOException failure = error.get();
         return failure == null
                 ? Optional.empty()
                 : Optional.of(new GMResult.InvalidImage<>("Unable to read image stream", failure));
+    }
+
+    /** Tells if the JPEG file is large enough for the hint. If the size is not known, the hint is not used. */
+    private static boolean canShrink(Optional<ShrinkHint> hint, Path file) throws IOException {
+        if (hint.isEmpty() || !hint.get().needsImageSize()) {
+            return true;
+        }
+        return JpegSize.read(file).filter(hint.get()::fits).isPresent();
     }
 
     private static SniffedStream sniffAndReplay(InputStream input) throws IOException {

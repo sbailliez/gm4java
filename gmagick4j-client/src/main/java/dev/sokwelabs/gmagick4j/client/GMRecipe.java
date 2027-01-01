@@ -32,7 +32,6 @@ public final class GMRecipe {
 
     private static final double MIN_QUALITY = 0.0;
     private static final double MAX_QUALITY = 100.0;
-    private static final int SHRINK_HINT_MULTIPLIER = 2;
 
     private final List<String> operations;
     private final @Nullable String explicitSizeHint;
@@ -92,30 +91,23 @@ public final class GMRecipe {
     /**
      * Resolves the {@code -size} decode hint for the given {@code inputFormat}.
      * When no explicit hint is configured and {@code autoSizeHint} is enabled, JPEG inputs with positive resize
-     * targets automatically receive a {@code 2x} shrink-on-load hint.
+     * targets automatically receive a {@code 2x} shrink-on-load hint. {@link GMClient} does not use the automatic hint
+     * for an image that is smaller than the hint, because the decoder would enlarge that image.
      *
      * @param inputFormat
      *            the input image format
      * @return the {@code WxH} size hint argument, or empty if none applies
      */
     public Optional<String> resolveSizeHint(ImageFormat inputFormat) {
-        if (explicitSizeHint != null) {
-            return Optional.of(explicitSizeHint);
-        }
-        if (autoSizeHint && inputFormat == ImageFormat.JPEG && (maxResizeWidth > 0 || maxResizeHeight > 0)) {
-            if (maxResizeWidth > 0 && maxResizeHeight > 0) {
-                long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
-                long hintH = Math.min(Integer.MAX_VALUE, (long) maxResizeHeight * SHRINK_HINT_MULTIPLIER);
-                return Optional.of(hintW + "x" + hintH);
-            }
-            if (maxResizeWidth > 0) {
-                long hintW = Math.min(Integer.MAX_VALUE, (long) maxResizeWidth * SHRINK_HINT_MULTIPLIER);
-                return Optional.of(hintW + "x");
-            }
-            long hintH = Math.min(Integer.MAX_VALUE, (long) maxResizeHeight * SHRINK_HINT_MULTIPLIER);
-            return Optional.of("x" + hintH);
-        }
-        return Optional.empty();
+        return explicitSizeHint != null
+                ? Optional.of(explicitSizeHint)
+                : shrinkHint(inputFormat).map(ShrinkHint::argument);
+    }
+
+    /** Returns the automatic hint, or empty if the recipe has an explicit hint. */
+    Optional<ShrinkHint> shrinkHint(ImageFormat inputFormat) {
+        return ShrinkHint.of(
+                autoSizeHint && explicitSizeHint == null, inputFormat, maxResizeWidth, maxResizeHeight);
     }
 
     static String formatInputArg(ImageFormat format, String path, boolean singleFrameOnly) {
