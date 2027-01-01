@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Workload 1: metadata probe ({@code identify}) comparing {@link GMClient} (warm batch and streaming)
- * against {@link GMFfm} ({@code MagickPingImage} and {@code MagickReadImageBlob}).
+ * against {@link GMFfm} ({@code MagickPingImage} and {@code PingBlob}).
  */
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)

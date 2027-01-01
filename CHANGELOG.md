@@ -20,5 +20,8 @@ First version of gmagick4j, derived from gm4java 1.1.1.
 - `gmagick4j-ffm`: in-process bindings to GraphicsMagick 1.3.47 or later.
 - `GMCommand`, a command builder that replaces `im4java`.
 - Command timeouts, output limits, GraphicsMagick resource limits, and pool statistics.
+- `GMSession.identify(byte[])`, which reads only the header of a JPEG, PNG, HEIC, or AVIF. It does not find damaged
+  pixel data.
+- `GMSession.readBytesForResize`, which decodes a JPEG at a reduced size when the output is small.
 - `ImageSniffer`, which finds the format of an image from its first bytes before GraphicsMagick reads it.
 - HEIC and AVIF input from files, bytes, and streams.

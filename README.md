@@ -359,6 +359,16 @@ byte[] thumb = GMFfm.run(session -> {
 });
 ```
 
+For a small output from a large JPEG, use `readBytesForResize`. It decodes at a reduced size of at least 2 times the output, and it also runs `ImageSniffer`:
+
+```java
+byte[] thumb = GMFfm.run(session -> session.readBytesForResize(photo, 300, 225)
+        .resize(300, 225, FilterType.LANCZOS, 1.0)
+        .writeBytes("JPEG"));
+```
+
+`session.identify(byte[])` reads only the header of a JPEG, PNG, HEIC, or AVIF, so it does not find damaged pixel data. It decodes other formats.
+
 Every `MagickWand`, `PixelWand`, and `DrawingWand` is deterministically bound to the session's `Arena.ofConfined()`, ensuring native memory is released when `GMFfm.run(...)` exits (and enforcing thread confinement). Call `session.allowUntrustedInput()` only if you explicitly need to bypass `ImageSniffer` format checks.
 
 ### Regenerating Bindings (`gmagick4j-ffm-generator`)
@@ -404,8 +414,10 @@ All comparisons use identical deterministic photographic-like JPEG fixtures (gra
 |---|---|---:|---:|---:|
 | `Path` (header-only) | `800x600` | 0.085 ms | **0.048 ms** | 0.351 ms |
 | `Path` (header-only) | `4000x3000` | 0.091 ms | **0.046 ms** | 0.423 ms |
-| `byte[]` | `800x600` | 12.492 ms | 1.629 ms | **0.032 ms** |
-| `byte[]` | `4000x3000` | 11.772 ms | 39.331 ms | **0.082 ms** |
+| `byte[]` | `800x600` | 12.492 ms | **0.011 ms** | 0.032 ms |
+| `byte[]` | `4000x3000` | 11.772 ms | **0.062 ms** | 0.071 ms |
+
+The `byte[]` values of `GMFfm` and `vips-ffm` are from GM 1.3.50.
 
 #### 2. `byte[] -> resize(300x225) -> byte[]` (average time, lower is better)
 
@@ -437,7 +449,7 @@ All comparisons use identical deterministic photographic-like JPEG fixtures (gra
 Key takeaways:
 
 - **Header-only `identify(Path)`**: `GMFfm` (`0.046 ms`) and `GMClient` (`0.091 ms`) are **5–9× faster** than `vips-ffm` (`0.423 ms`) because `libvips` incurs loader/GObject setup overhead.
-- **`identify(byte[])`**: `vips-ffm` (`0.082 ms`) wins decisively via lazy buffer header parsing; `GMFfm` decodes because `MagickWand` does not expose `MagickPingImageBlob`.
+- **Header-only `identify(byte[])`**: `GMFfm` (`0.062 ms`) and `vips-ffm` (`0.071 ms`) are almost the same on a 12 MP JPEG. `GMClient` starts a process for each call (`11.772 ms`).
 - **Single resize with DCT shrink-on-load**: `vips-ffm` (`26.5 ms`), `GMFfm` (`29.3 ms`), and `GMClient` batch (`31.6 ms`) are within ~20% on 12 MP JPEGs; without shrink-on-load, `libvips` is **2.6× faster** (`37.7 ms` vs `99.6 ms`).
 - **Fan-out & scaling**: `vips-ffm` leads single-thread 3-variant fan-out by **2.2×** (`64.2 ms` vs `143.8 ms`), while `GMFfm` (`1,253.5 ops/s`) and `GMClient` batch (`1,113.1 ops/s`) scale far better to 8 concurrent threads than `vips-ffm` (`560.7 ops/s`).
 

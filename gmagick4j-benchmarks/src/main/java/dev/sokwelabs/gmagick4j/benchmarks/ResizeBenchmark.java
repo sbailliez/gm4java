@@ -94,9 +94,8 @@ public class ResizeBenchmark {
 
     @Benchmark
     public byte[] gmFfmBytesWithSizeHint() {
-        return GMFfm.run(session -> session.newWand()
-                .setSizeHint(BenchmarkFixtures.THUMB_WIDTH * 2, BenchmarkFixtures.THUMB_HEIGHT * 2)
-                .readBytes(imageBytes)
+        return GMFfm.run(session -> session
+                .readBytesForResize(imageBytes, BenchmarkFixtures.THUMB_WIDTH, BenchmarkFixtures.THUMB_HEIGHT)
                 .strip()
                 .resize(BenchmarkFixtures.THUMB_WIDTH, BenchmarkFixtures.THUMB_HEIGHT, FilterType.LANCZOS, 1.0)
                 .setCompressionQuality(BenchmarkFixtures.JPEG_QUALITY)
