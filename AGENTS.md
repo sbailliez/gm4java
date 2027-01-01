@@ -4,7 +4,7 @@ Instructions, architecture boundaries, quality gates, and lessons learned for wo
 
 ## Project Overview & Module Boundaries
 
-Java 25 multi-module Maven reactor (`dev.sokwelabs:gmagick4j-parent:2.0.0-SNAPSHOT`):
+Java 25 multi-module Maven reactor (`dev.sokwelabs:gmagick4j-parent`):
 
 | Module | Artifact / Role | Dependency Rules |
 |---|---|---|

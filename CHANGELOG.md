@@ -1,8 +1,8 @@
 # Changelog
 
-## 2.0.0 (not released)
+## 2.0.0-rc1
 
-First version of gmagick4j, derived from gm4java 1.1.1.
+Release candidate of the first version of gmagick4j, derived from gm4java 1.1.1.
 
 ### Changed
 

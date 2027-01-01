@@ -8,13 +8,26 @@ gmagick4j is derived from [sharneng/gm4java](https://github.com/sharneng/gm4java
 
 ## Modules
 
-This repository publishes Maven artifacts under `dev.sokwelabs:gmagick4j-parent`:
+The first 3 modules are published to Maven Central. The other 2 are only for the build of this repository.
 
 - **`dev.sokwelabs:gmagick4j-client`** (`gmagick4j-client/`) — Standalone **zero-runtime-dependency** Java 25 GraphicsMagick client (only `org.jspecify:jspecify` compile annotations; uses JDK `System.Logger`, no `commons-pool2`, no `slf4j-api`, no `im4java`).
 - **`dev.sokwelabs:gmagick4j`** (`gmagick4j/`) — Pooled and one-shot services with the gm4java 1.x API under new package names: `dev.sokwelabs.gmagick4j.engine.*`, `dev.sokwelabs.gmagick4j.engine.support.*` (Apache Commons Pool 2), and optional (`provided`) `dev.sokwelabs.gmagick4j.im4java.*`.
 - **`dev.sokwelabs:gmagick4j-ffm`** (`gmagick4j-ffm/`) — In-process Java 25 FFM bindings directly to `libGraphicsMagickWand` (opaque handle ABI across Q8/Q16/Q32 builds).
 - **`dev.sokwelabs:gmagick4j-ffm-generator`** (`gmagick4j-ffm-generator/`) — Build-time Clang JSON AST code generator for `gmagick4j-ffm`.
 - **`dev.sokwelabs:gmagick4j-benchmarks`** (`gmagick4j-benchmarks/`) — JMH benchmark suite comparing `GMClient` (batch and streaming), `GMFfm`, and optional `vips-ffm`.
+
+## Installation
+
+```xml
+<dependency>
+    <groupId>dev.sokwelabs</groupId>
+    <artifactId>gmagick4j-client</artifactId>
+    <version>VERSION</version>
+</dependency>
+```
+
+Use `gmagick4j` or `gmagick4j-ffm` as the `artifactId` for the other modules. The
+[namespace page](https://central.sonatype.com/namespace/dev.sokwelabs) on Maven Central shows the versions.
 
 ## What's New in 2.0 (Modernization)
 
