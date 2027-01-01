@@ -23,27 +23,79 @@ import java.util.List;
 /** Package-private lazy downcall holders for {@code MagickCoreRawHandles}. */
 final class MagickCoreRawHandles {
     static final List<String> SYMBOLS = List.of(
+            "CloneImageInfo",
+            "DestroyExceptionInfo",
+            "DestroyImageInfo",
+            "DestroyImageList",
             "DestroyMagick",
+            "GetExceptionInfo",
+            "GetMagickFileFormat",
             "GetMagickResourceLimit",
             "GetMagickVersion",
             "InitializeMagickEx",
-            "SetMagickResourceLimit");
+            "PingBlob",
+            "SetMagickResourceLimit",
+            "TranslateText");
 
     private MagickCoreRawHandles() {
     }
 
     static MethodHandle resolve(String cName) {
         return switch (cName) {
+            case "CloneImageInfo" -> CloneImageInfoHolder.MH;
+            case "DestroyExceptionInfo" -> DestroyExceptionInfoHolder.MH;
+            case "DestroyImageInfo" -> DestroyImageInfoHolder.MH;
+            case "DestroyImageList" -> DestroyImageListHolder.MH;
             case "DestroyMagick" -> DestroyMagickHolder.MH;
+            case "GetExceptionInfo" -> GetExceptionInfoHolder.MH;
+            case "GetMagickFileFormat" -> GetMagickFileFormatHolder.MH;
             case "GetMagickResourceLimit" -> GetMagickResourceLimitHolder.MH;
             case "GetMagickVersion" -> GetMagickVersionHolder.MH;
             case "InitializeMagickEx" -> InitializeMagickExHolder.MH;
+            case "PingBlob" -> PingBlobHolder.MH;
             case "SetMagickResourceLimit" -> SetMagickResourceLimitHolder.MH;
+            case "TranslateText" -> TranslateTextHolder.MH;
             default -> throw new IllegalArgumentException("Unknown symbol: " + cName);
         };
     }
+    static final class CloneImageInfoHolder {
+        static final MethodHandle MH = NativeBindings.downcallCore(
+                "CloneImageInfo",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+    }
+    static final class DestroyExceptionInfoHolder {
+        static final MethodHandle MH = NativeBindings.downcallCore(
+                "DestroyExceptionInfo",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    }
+    static final class DestroyImageInfoHolder {
+        static final MethodHandle MH = NativeBindings.downcallCore(
+                "DestroyImageInfo",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    }
+    static final class DestroyImageListHolder {
+        static final MethodHandle MH = NativeBindings.downcallCore(
+                "DestroyImageList",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    }
     static final class DestroyMagickHolder {
         static final MethodHandle MH = NativeBindings.downcallCore("DestroyMagick", FunctionDescriptor.ofVoid());
+    }
+    static final class GetExceptionInfoHolder {
+        static final MethodHandle MH = NativeBindings.downcallCore(
+                "GetExceptionInfo",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    }
+    static final class GetMagickFileFormatHolder {
+        static final MethodHandle MH = NativeBindings.downcallCore(
+                "GetMagickFileFormat",
+                FunctionDescriptor.of(
+                        ValueLayout.JAVA_INT,
+                        ValueLayout.ADDRESS,
+                        NativeBindings.C_SIZE_T,
+                        ValueLayout.ADDRESS,
+                        NativeBindings.C_SIZE_T,
+                        ValueLayout.ADDRESS));
     }
     static final class GetMagickResourceLimitHolder {
         static final MethodHandle MH = NativeBindings.downcallCore(
@@ -64,9 +116,24 @@ final class MagickCoreRawHandles {
                         ValueLayout.JAVA_INT,
                         ValueLayout.ADDRESS));
     }
+    static final class PingBlobHolder {
+        static final MethodHandle MH = NativeBindings.downcallCore(
+                "PingBlob",
+                FunctionDescriptor.of(
+                        ValueLayout.ADDRESS,
+                        ValueLayout.ADDRESS,
+                        ValueLayout.ADDRESS,
+                        NativeBindings.C_SIZE_T,
+                        ValueLayout.ADDRESS));
+    }
     static final class SetMagickResourceLimitHolder {
         static final MethodHandle MH = NativeBindings.downcallCore(
                 "SetMagickResourceLimit",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
+    }
+    static final class TranslateTextHolder {
+        static final MethodHandle MH = NativeBindings.downcallCore(
+                "TranslateText",
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
     }
 }

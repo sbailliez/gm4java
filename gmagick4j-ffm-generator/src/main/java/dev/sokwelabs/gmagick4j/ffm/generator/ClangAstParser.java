@@ -41,7 +41,15 @@ public final class ClangAstParser {
             "DestroyMagick",
             "SetMagickResourceLimit",
             "GetMagickResourceLimit",
-            "GetMagickVersion");
+            "GetMagickVersion",
+            "CloneImageInfo",
+            "DestroyImageInfo",
+            "GetExceptionInfo",
+            "DestroyExceptionInfo",
+            "GetMagickFileFormat",
+            "PingBlob",
+            "TranslateText",
+            "DestroyImageList");
 
     private static final Set<String> GUI_EXCLUSIONS = Set.of(
             "MagickDisplayImage",

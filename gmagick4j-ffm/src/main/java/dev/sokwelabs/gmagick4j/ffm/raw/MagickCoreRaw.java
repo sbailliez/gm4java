@@ -47,10 +47,74 @@ public final class MagickCoreRaw {
         return MagickCoreRawHandles.resolve(cName);
     }
 
+    /** Invokes {@code CloneImageInfo}. */
+    public static MemorySegment cloneImageInfo(MemorySegment arg0) {
+        try {
+            return (MemorySegment) MagickCoreRawHandles.CloneImageInfoHolder.MH.invokeExact(arg0);
+        } catch (Throwable t) {
+            throw NativeBindings.rethrowUnchecked(t);
+        }
+    }
+
+    /** Invokes {@code DestroyExceptionInfo}. */
+    public static void destroyExceptionInfo(MemorySegment exception) {
+        try {
+            MagickCoreRawHandles.DestroyExceptionInfoHolder.MH.invokeExact(exception);
+        } catch (Throwable t) {
+            throw NativeBindings.rethrowUnchecked(t);
+        }
+    }
+
+    /** Invokes {@code DestroyImageInfo}. */
+    public static void destroyImageInfo(MemorySegment imageInfo) {
+        try {
+            MagickCoreRawHandles.DestroyImageInfoHolder.MH.invokeExact(imageInfo);
+        } catch (Throwable t) {
+            throw NativeBindings.rethrowUnchecked(t);
+        }
+    }
+
+    /** Invokes {@code DestroyImageList}. */
+    public static void destroyImageList(MemorySegment images) {
+        try {
+            MagickCoreRawHandles.DestroyImageListHolder.MH.invokeExact(images);
+        } catch (Throwable t) {
+            throw NativeBindings.rethrowUnchecked(t);
+        }
+    }
+
     /** Invokes {@code DestroyMagick}. */
     public static void destroyMagick() {
         try {
             MagickCoreRawHandles.DestroyMagickHolder.MH.invokeExact();
+        } catch (Throwable t) {
+            throw NativeBindings.rethrowUnchecked(t);
+        }
+    }
+
+    /** Invokes {@code GetExceptionInfo}. */
+    public static void getExceptionInfo(MemorySegment exception) {
+        try {
+            MagickCoreRawHandles.GetExceptionInfoHolder.MH.invokeExact(exception);
+        } catch (Throwable t) {
+            throw NativeBindings.rethrowUnchecked(t);
+        }
+    }
+
+    /** Invokes {@code GetMagickFileFormat}. */
+    public static int getMagickFileFormat(
+            MemorySegment header,
+            long headerLength,
+            MemorySegment format,
+            long formatLength,
+            MemorySegment exception) {
+        try {
+            return (int) MagickCoreRawHandles.GetMagickFileFormatHolder.MH.invokeExact(
+                    header,
+                    headerLength,
+                    format,
+                    formatLength,
+                    exception);
         } catch (Throwable t) {
             throw NativeBindings.rethrowUnchecked(t);
         }
@@ -83,10 +147,32 @@ public final class MagickCoreRaw {
         }
     }
 
+    /** Invokes {@code PingBlob}. */
+    public static MemorySegment pingBlob(
+            MemorySegment imageInfo,
+            MemorySegment blob,
+            long length,
+            MemorySegment exception) {
+        try {
+            return (MemorySegment) MagickCoreRawHandles.PingBlobHolder.MH.invokeExact(imageInfo, blob, length, exception);
+        } catch (Throwable t) {
+            throw NativeBindings.rethrowUnchecked(t);
+        }
+    }
+
     /** Invokes {@code SetMagickResourceLimit}. */
     public static int setMagickResourceLimit(int type, long limit) {
         try {
             return (int) MagickCoreRawHandles.SetMagickResourceLimitHolder.MH.invokeExact(type, limit);
+        } catch (Throwable t) {
+            throw NativeBindings.rethrowUnchecked(t);
+        }
+    }
+
+    /** Invokes {@code TranslateText}. */
+    public static MemorySegment translateText(MemorySegment arg0, MemorySegment arg1, MemorySegment arg2) {
+        try {
+            return (MemorySegment) MagickCoreRawHandles.TranslateTextHolder.MH.invokeExact(arg0, arg1, arg2);
         } catch (Throwable t) {
             throw NativeBindings.rethrowUnchecked(t);
         }
