@@ -145,6 +145,7 @@ class JpegSizeHintTest {
     @Test
     void reducesTheDecodeForEachTypeOfResize() throws Exception {
         assertSameImage(jpeg, b -> b.resize(100, 75), true);
+        assertSameImage(jpeg, b -> b.option("-filter", "Lanczos").resize(100, 75), true);
         assertSameImage(jpeg, b -> b.resize(60, 60, "^"), true);
         assertSameImage(jpeg, b -> b.resize(60, 60, "!"), true);
         assertSameImage(jpeg, b -> b.resizeWidth(100), true);

@@ -36,7 +36,7 @@ final class ShrinkHint {
     private static final Set<String> SAFE_FLAGS = Set.of(AUTO_ORIENT, "-strip", "+dither", "-coalesce");
     private static final Set<String> SAFE_OPTIONS = Set.of(
             "+profile", "-quality", "-background", "-gravity", "-bordercolor", "-fuzz", "-colorspace", "-interlace",
-            "-define", "-transparent", "-colors");
+            "-define", "-transparent", "-colors", "-filter");
     /**
      * A resize to a size in pixels. {@code %}, {@code <}, and {@code @} use the size of the input, and so do
      * {@code !} and {@code ^} if one dimension is absent.
