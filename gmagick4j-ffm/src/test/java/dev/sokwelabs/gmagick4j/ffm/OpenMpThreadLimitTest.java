@@ -16,21 +16,26 @@
 package dev.sokwelabs.gmagick4j.ffm;
 
 import dev.sokwelabs.gmagick4j.ffm.enums.ResourceType;
+import dev.sokwelabs.gmagick4j.ffm.wand.MagickWand;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
+import javax.imageio.ImageIO;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -55,15 +60,7 @@ class OpenMpThreadLimitTest {
 
     /** Another setting in this thread shows that the wand applies the limit, whatever the number of CPUs. */
     private static int maxThreadsAfterWandCall() {
-        return GMFfm.run(session -> {
-            try {
-                setNumThreads.invokeExact(7);
-                session.newWand().setSizeHint(10, 10);
-                return (int) getMaxThreads.invokeExact();
-            } catch (Throwable e) {
-                throw new AssertionError(e);
-            }
-        });
+        return GMFfm.run(session -> maxThreadsAfter(() -> session.newWand().setSizeHint(10, 10)));
     }
 
     @Test
@@ -81,6 +78,32 @@ class OpenMpThreadLimitTest {
         });
         Thread.ofVirtual().start(task);
         assertThat(task.get()).isEqualTo(1);
+    }
+
+    @Test
+    void limitsOpenMpForReadWriteAndClone() throws Exception {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(20, 10, BufferedImage.TYPE_INT_RGB), "png", png);
+        byte[] image = png.toByteArray();
+        FutureTask<List<Integer>> task = new FutureTask<>(() -> GMFfm.run(session -> {
+            MagickWand wand = session.readBytes(image);
+            return List.of(
+                    maxThreadsAfter(() -> wand.writeBytes("PNG")),
+                    maxThreadsAfter(wand::cloneWand),
+                    maxThreadsAfter(() -> session.readBytes(image)));
+        }));
+        Thread.ofVirtual().start(task);
+        assertThat(task.get()).containsExactly(1, 1, 1);
+    }
+
+    private static int maxThreadsAfter(Runnable call) {
+        try {
+            setNumThreads.invokeExact(7);
+            call.run();
+            return (int) getMaxThreads.invokeExact();
+        } catch (Throwable e) {
+            throw new AssertionError(e);
+        }
     }
 
     @Test

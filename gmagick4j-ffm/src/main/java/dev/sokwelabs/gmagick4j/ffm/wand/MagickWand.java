@@ -153,7 +153,7 @@ public final class MagickWand extends MagickWandBase {
         Objects.requireNonNull(path, "path must not be null");
         String validated = validatePath(path, false);
         try (Arena scratch = Arena.ofConfined()) {
-            checkPass(MagickWandRaw.magickReadImage(handle, scratch.allocateFrom(validated)), "MagickReadImage");
+            checkPass(MagickWandRaw.magickReadImage(handle(), scratch.allocateFrom(validated)), "MagickReadImage");
         }
         return normalizeHeifOrientation();
     }
@@ -169,7 +169,7 @@ public final class MagickWand extends MagickWandBase {
         Objects.requireNonNull(path, "path must not be null");
         String validated = validatePath(path, false);
         try (Arena scratch = Arena.ofConfined()) {
-            checkPass(MagickWandRaw.magickPingImage(handle, scratch.allocateFrom(validated)), "MagickPingImage");
+            checkPass(MagickWandRaw.magickPingImage(handle(), scratch.allocateFrom(validated)), "MagickPingImage");
         }
         return normalizeHeifOrientation();
     }
@@ -190,7 +190,7 @@ public final class MagickWand extends MagickWandBase {
         String pinned = gmPrefix + ":" + validatePath(path, false);
         checkPathLength(pinned);
         try (Arena scratch = Arena.ofConfined()) {
-            checkPass(MagickWandRaw.magickPingImage(handle, scratch.allocateFrom(pinned)), "MagickPingImage");
+            checkPass(MagickWandRaw.magickPingImage(handle(), scratch.allocateFrom(pinned)), "MagickPingImage");
         }
         return normalizeHeifOrientation();
     }
@@ -226,7 +226,7 @@ public final class MagickWand extends MagickWandBase {
             try {
                 MemorySegment nativeBytes = scratch.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
                 checkPass(
-                        MagickWandRaw.magickReadImageBlob(handle, nativeBytes, bytes.length),
+                        MagickWandRaw.magickReadImageBlob(handle(), nativeBytes, bytes.length),
                         "MagickReadImageBlob");
             } finally {
                 // A prefix that stays would also select the encoder
@@ -236,14 +236,14 @@ public final class MagickWand extends MagickWandBase {
         return normalizeHeifOrientation();
     }
 
+    private void setFilename(Arena scratch, String filename) {
+        checkPass(MagickWandRaw.magickSetFilename(handle(), scratch.allocateFrom(filename)), "MagickSetFilename");
+    }
+
     /**
      * Resets the orientation of a HEIF or AVIF image. Its pixels are upright after the decode, but GraphicsMagick keeps
      * the EXIF orientation that describes the rotation it already applied.
      */
-    private void setFilename(Arena scratch, String filename) {
-        checkPass(MagickWandRaw.magickSetFilename(handle, scratch.allocateFrom(filename)), "MagickSetFilename");
-    }
-
     private MagickWand normalizeHeifOrientation() {
         if (ImageFormat.fromGmName(getImageFormat()).isHeifContainer()
                 && getImageOrientation() != OrientationType.UNDEFINED) {
@@ -263,7 +263,7 @@ public final class MagickWand extends MagickWandBase {
         Objects.requireNonNull(path, "path must not be null");
         String validated = validatePath(path, true);
         try (Arena scratch = Arena.ofConfined()) {
-            checkPass(MagickWandRaw.magickWriteImage(handle, scratch.allocateFrom(validated)), "MagickWriteImage");
+            checkPass(MagickWandRaw.magickWriteImage(handle(), scratch.allocateFrom(validated)), "MagickWriteImage");
         }
         return this;
     }
@@ -287,7 +287,7 @@ public final class MagickWand extends MagickWandBase {
         String validated = validatePath(path, true);
         try (Arena scratch = Arena.ofConfined()) {
             checkPass(
-                    MagickWandRaw.magickWriteImages(handle, scratch.allocateFrom(validated), adjoin ? 1 : 0),
+                    MagickWandRaw.magickWriteImages(handle(), scratch.allocateFrom(validated), adjoin ? 1 : 0),
                     "MagickWriteImages");
         }
         return this;
@@ -301,7 +301,7 @@ public final class MagickWand extends MagickWandBase {
     public byte[] writeBytes() {
         try (Arena scratch = Arena.ofConfined()) {
             MemorySegment lengthOut = scratch.allocate(NativeBindings.C_SIZE_T);
-            MemorySegment blob = MagickWandRaw.magickWriteImageBlob(handle, lengthOut);
+            MemorySegment blob = MagickWandRaw.magickWriteImageBlob(handle(), lengthOut);
             if (blob.equals(MemorySegment.NULL)) {
                 throw readAndClearException("MagickWriteImageBlob");
             }
@@ -342,7 +342,7 @@ public final class MagickWand extends MagickWandBase {
      * @return cloned wand
      */
     public MagickWand cloneWand() {
-        return newDerived(MagickWandRaw.cloneMagickWand(handle), "CloneMagickWand");
+        return newDerived(MagickWandRaw.cloneMagickWand(handle()), "CloneMagickWand");
     }
 
     /**
@@ -351,7 +351,7 @@ public final class MagickWand extends MagickWandBase {
      * @return new coalesced wand
      */
     public MagickWand coalesceImages() {
-        return newDerived(MagickWandRaw.magickCoalesceImages(handle), "MagickCoalesceImages");
+        return newDerived(MagickWandRaw.magickCoalesceImages(handle()), "MagickCoalesceImages");
     }
 
     /**
@@ -360,7 +360,7 @@ public final class MagickWand extends MagickWandBase {
      * @return new flattened wand
      */
     public MagickWand flattenImages() {
-        return newDerived(MagickWandRaw.magickFlattenImages(handle), "MagickFlattenImages");
+        return newDerived(MagickWandRaw.magickFlattenImages(handle()), "MagickFlattenImages");
     }
 
     /**
@@ -369,7 +369,7 @@ public final class MagickWand extends MagickWandBase {
      * @return new single-image wand
      */
     public MagickWand getImage() {
-        return newDerived(MagickWandRaw.magickGetImage(handle), "MagickGetImage");
+        return newDerived(MagickWandRaw.magickGetImage(handle()), "MagickGetImage");
     }
 
     /**
@@ -387,7 +387,7 @@ public final class MagickWand extends MagickWandBase {
         try (Arena scratch = Arena.ofConfined()) {
             MemorySegment nativeData = scratch.allocateFrom(ValueLayout.JAVA_BYTE, data);
             checkPass(
-                    MagickWandRaw.magickSetImageProfile(handle, scratch.allocateFrom(name), nativeData, data.length),
+                    MagickWandRaw.magickSetImageProfile(handle(), scratch.allocateFrom(name), nativeData, data.length),
                     "MagickSetImageProfile");
         }
         return this;
@@ -404,7 +404,7 @@ public final class MagickWand extends MagickWandBase {
         Objects.requireNonNull(name, "name must not be null");
         try (Arena scratch = Arena.ofConfined()) {
             MemorySegment lengthOut = scratch.allocate(NativeBindings.C_ULONG);
-            MemorySegment ptr = MagickWandRaw.magickGetImageProfile(handle, scratch.allocateFrom(name), lengthOut);
+            MemorySegment ptr = MagickWandRaw.magickGetImageProfile(handle(), scratch.allocateFrom(name), lengthOut);
             return copyAndRelinquishBytes(ptr, lengthOut);
         }
     }
@@ -420,7 +420,7 @@ public final class MagickWand extends MagickWandBase {
         Objects.requireNonNull(name, "name must not be null");
         try (Arena scratch = Arena.ofConfined()) {
             MemorySegment lengthOut = scratch.allocate(NativeBindings.C_ULONG);
-            MemorySegment ptr = MagickWandRaw.magickRemoveImageProfile(handle, scratch.allocateFrom(name), lengthOut);
+            MemorySegment ptr = MagickWandRaw.magickRemoveImageProfile(handle(), scratch.allocateFrom(name), lengthOut);
             return copyAndRelinquishBytes(ptr, lengthOut);
         }
     }
@@ -461,7 +461,7 @@ public final class MagickWand extends MagickWandBase {
     public GMFfmException getException() {
         try (Arena scratch = Arena.ofConfined()) {
             MemorySegment severityOut = scratch.allocate(ValueLayout.JAVA_INT);
-            MemorySegment msgPtr = MagickWandRaw.magickGetException(handle, severityOut);
+            MemorySegment msgPtr = MagickWandRaw.magickGetException(handle(), severityOut);
             ExceptionType severity = ExceptionType.fromNativeOrDefault(
                     severityOut.get(ValueLayout.JAVA_INT, 0), ExceptionType.UNDEFINED);
             String msg = readOwnedString(msgPtr);
@@ -472,11 +472,11 @@ public final class MagickWand extends MagickWandBase {
     private GMFfmException readAndClearException(String operation) {
         try (Arena scratch = Arena.ofConfined()) {
             MemorySegment severityOut = scratch.allocate(ValueLayout.JAVA_INT);
-            MemorySegment msgPtr = MagickWandRaw.magickGetException(handle, severityOut);
+            MemorySegment msgPtr = MagickWandRaw.magickGetException(handle(), severityOut);
             ExceptionType severity = ExceptionType.fromNativeOrDefault(
                     severityOut.get(ValueLayout.JAVA_INT, 0), ExceptionType.UNDEFINED);
             String msg = readOwnedString(msgPtr);
-            MagickWandRaw.magickClearException(handle);
+            MagickWandRaw.magickClearException(handle());
             return new GMFfmException(severity, msg, operation);
         }
     }
