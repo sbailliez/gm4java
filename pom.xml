@@ -11,7 +11,7 @@
 
     <name>gmagick4j-parent</name>
     <description>GraphicsMagick Java integration parent project</description>
-    <url>https://github.com/sbailliez/gm4java</url>
+    <url>https://github.com/sokwelabs/gmagick4j</url>
 
     <modules>
         <module>gmagick4j-client</module>
@@ -30,9 +30,9 @@
     </licenses>
 
     <scm>
-        <connection>scm:git:https://github.com/sbailliez/gm4java.git</connection>
-        <developerConnection>scm:git:git@github.com:sbailliez/gm4java.git</developerConnection>
-        <url>https://github.com/sbailliez/gm4java</url>
+        <connection>scm:git:https://github.com/sokwelabs/gmagick4j.git</connection>
+        <developerConnection>scm:git:git@github.com:sokwelabs/gmagick4j.git</developerConnection>
+        <url>https://github.com/sokwelabs/gmagick4j</url>
     </scm>
 
     <developers>

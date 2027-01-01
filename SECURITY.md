@@ -3,7 +3,7 @@
 ## Report a vulnerability
 
 Do not open a public issue. Use the
-[private report form](https://github.com/sbailliez/gm4java/security/advisories/new) on GitHub.
+[private report form](https://github.com/sokwelabs/gmagick4j/security/advisories/new) on GitHub.
 
 Give the version of gmagick4j, the output of `gm version`, and the steps or the image that show the problem.
 
