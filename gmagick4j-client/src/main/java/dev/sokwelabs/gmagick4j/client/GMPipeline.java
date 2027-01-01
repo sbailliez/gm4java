@@ -51,8 +51,6 @@ public final class GMPipeline {
     private final List<Path> outputs;
     private final boolean autoSizeHint;
     private final boolean singleFrameOnly;
-    private final int maxResizeWidth;
-    private final int maxResizeHeight;
     private final @Nullable Duration timeout;
 
     private GMPipeline(Builder builder) {
@@ -61,8 +59,6 @@ public final class GMPipeline {
         this.outputs = List.copyOf(builder.outputs);
         this.autoSizeHint = builder.autoSizeHint;
         this.singleFrameOnly = builder.singleFrameOnly;
-        this.maxResizeWidth = builder.maxResizeWidth;
-        this.maxResizeHeight = builder.maxResizeHeight;
         this.timeout = builder.timeout;
     }
 
@@ -96,48 +92,51 @@ public final class GMPipeline {
     /**
      * Builds the GraphicsMagick {@code convert} command list for the given detected {@code inputFormat}.
      * All outputs except the final one are emitted via {@code -write}; the final output terminates the pipeline.
+     * The list has no automatic size hint, because that needs the size of the image. {@link GMClient} adds the hint.
      *
      * @param inputFormat
      *            detected or declared input format
      * @return immutable command argument list
      */
     public List<String> toCommandList(ImageFormat inputFormat) {
-        return toCommandList(inputFormat, true);
+        return toCommandList(inputFormat, Optional.empty());
     }
 
     Optional<ShrinkHint> shrinkHint(ImageFormat inputFormat) {
-        return ShrinkHint.of(autoSizeHint, inputFormat, maxResizeWidth, maxResizeHeight);
+        return autoSizeHint && inputFormat == ImageFormat.JPEG ? ShrinkHint.of(operations()) : Optional.empty();
     }
 
-    List<String> toCommandList(ImageFormat inputFormat, boolean useShrinkHint) {
+    List<String> toCommandList(ImageFormat inputFormat, Optional<String> sizeHint) {
         Objects.requireNonNull(inputFormat, "inputFormat");
         List<String> cmd = new ArrayList<>();
         cmd.add("convert");
-        if (useShrinkHint) {
-            shrinkHint(inputFormat).ifPresent(hint -> {
-                cmd.add("-size");
-                cmd.add(hint.argument());
-            });
-        }
+        sizeHint.ifPresent(hint -> {
+            cmd.add("-size");
+            cmd.add(hint);
+        });
         cmd.add(GMRecipe.formatInputArg(inputFormat, source.toString(), singleFrameOnly));
         cmd.addAll(GMRecipe.inputNormalization(inputFormat));
+        cmd.addAll(operations());
+        return List.copyOf(cmd);
+    }
 
+    private List<String> operations() {
+        List<String> operations = new ArrayList<>();
         int writesSeen = 0;
         int totalWrites = outputs.size();
         for (Step step : steps) {
             if (step.isWrite()) {
                 writesSeen++;
                 Path out = Objects.requireNonNull(step.outputPath(), "outputPath");
-                String formatted = GMRecipe.formatOutputArg(step.format(), out.toString());
                 if (writesSeen < totalWrites) {
-                    cmd.add("-write");
+                    operations.add("-write");
                 }
-                cmd.add(formatted);
+                operations.add(GMRecipe.formatOutputArg(step.format(), out.toString()));
             } else {
-                cmd.addAll(step.args());
+                operations.addAll(step.args());
             }
         }
-        return List.copyOf(cmd);
+        return operations;
     }
 
     /**
@@ -150,8 +149,6 @@ public final class GMPipeline {
         private final List<Path> outputs = new ArrayList<>();
         private boolean autoSizeHint = true;
         private boolean singleFrameOnly = true;
-        private int maxResizeWidth;
-        private int maxResizeHeight;
         private @Nullable Duration timeout;
 
         private Builder(Path source, @Nullable GMClient boundClient) {
@@ -180,8 +177,6 @@ public final class GMPipeline {
                 throw new IllegalArgumentException("width and height must be positive");
             }
             Objects.requireNonNull(modifier, "modifier");
-            maxResizeWidth = Math.max(maxResizeWidth, width);
-            maxResizeHeight = Math.max(maxResizeHeight, height);
             return option("-resize", width + "x" + height + modifier);
         }
 
@@ -189,7 +184,6 @@ public final class GMPipeline {
             if (width <= 0) {
                 throw new IllegalArgumentException("width must be positive");
             }
-            maxResizeWidth = Math.max(maxResizeWidth, width);
             return option("-resize", width + "x");
         }
 
@@ -197,7 +191,6 @@ public final class GMPipeline {
             if (height <= 0) {
                 throw new IllegalArgumentException("height must be positive");
             }
-            maxResizeHeight = Math.max(maxResizeHeight, height);
             return option("-resize", "x" + height);
         }
 
@@ -205,8 +198,6 @@ public final class GMPipeline {
             if (width <= 0 || height <= 0) {
                 throw new IllegalArgumentException("width and height must be positive");
             }
-            maxResizeWidth = Math.max(maxResizeWidth, width);
-            maxResizeHeight = Math.max(maxResizeHeight, height);
             return option("-thumbnail", width + "x" + height);
         }
 
@@ -258,8 +249,6 @@ public final class GMPipeline {
             if (!recipe.operations().isEmpty()) {
                 steps.add(new Step(false, recipe.operations(), null, null));
             }
-            maxResizeWidth = Math.max(maxResizeWidth, recipe.maxResizeWidth());
-            maxResizeHeight = Math.max(maxResizeHeight, recipe.maxResizeHeight());
             return this;
         }
 
@@ -293,6 +282,14 @@ public final class GMPipeline {
             return this;
         }
 
+        /**
+         * Lets {@link GMClient} decode a large JPEG at a reduced size (the default). The client does this only if the
+         * first resize comes before all outputs, {@code crop}, {@code trim}, {@code extent}, and raw options.
+         *
+         * @param enabled
+         *            false to always decode at full size
+         * @return this builder
+         */
         public Builder autoSizeHint(boolean enabled) {
             this.autoSizeHint = enabled;
             return this;

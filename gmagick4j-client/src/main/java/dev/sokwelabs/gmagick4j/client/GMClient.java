@@ -35,7 +35,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -299,11 +298,11 @@ public final class GMClient implements AutoCloseable {
         Objects.requireNonNull(recipe, "recipe");
         return observe(ClientExecutionListener.Lane.SLOW, "transform", () -> {
             ImageFormat sniffed = ImageFormat.UNKNOWN;
-            boolean useShrinkHint = true;
+            Optional<String> sizeHint = Optional.empty();
             if (config.sniffInputs()) {
                 try {
                     sniffed = ImageSniffer.sniff(input);
-                    useShrinkHint = canShrink(recipe.shrinkHint(sniffed), input);
+                    sizeHint = sizeHint(recipe.shrinkHint(sniffed), input);
                 } catch (IOException e) {
                     return new GMResult.InvalidImage<>("Unable to read image file: " + input, e);
                 }
@@ -317,7 +316,7 @@ public final class GMClient implements AutoCloseable {
                     GMRecipe.formatInputArg(sniffed, input.toString(), recipe.singleFrameOnly()),
                     GMRecipe.formatOutputArg(recipe.outputFormat().orElse(null), output.toString()),
                     recipe,
-                    useShrinkHint);
+                    sizeHint);
             Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
             return mapOk(slowLane.execute(cmd, timeout), output);
         });
@@ -403,11 +402,11 @@ public final class GMClient implements AutoCloseable {
         Objects.requireNonNull(pipeline, "pipeline");
         return observe(ClientExecutionListener.Lane.SLOW, "pipeline", () -> {
             ImageFormat sniffed = ImageFormat.UNKNOWN;
-            boolean useShrinkHint = true;
+            Optional<String> sizeHint = Optional.empty();
             if (config.sniffInputs()) {
                 try {
                     sniffed = ImageSniffer.sniff(pipeline.source());
-                    useShrinkHint = canShrink(pipeline.shrinkHint(sniffed), pipeline.source());
+                    sizeHint = sizeHint(pipeline.shrinkHint(sniffed), pipeline.source());
                 } catch (IOException e) {
                     return new GMResult.InvalidImage<>("Unable to read image file: " + pipeline.source(), e);
                 }
@@ -416,7 +415,7 @@ public final class GMClient implements AutoCloseable {
                             "Rejected unsupported or unsafe image format: " + sniffed, null);
                 }
             }
-            List<String> cmd = pipeline.toCommandList(sniffed, useShrinkHint);
+            List<String> cmd = pipeline.toCommandList(sniffed, sizeHint);
             Duration timeout = pipeline.timeout().orElse(config.slowLaneTimeout());
             return mapOk(slowLane.execute(cmd, timeout), pipeline.outputs());
         });
@@ -484,13 +483,13 @@ public final class GMClient implements AutoCloseable {
             String source,
             ImageFormat outputFormat,
             GMRecipe recipe,
-            boolean useShrinkHint) {
+            Optional<String> automaticSizeHint) {
         return buildRecipeCommand(
                 inputFormat,
                 GMRecipe.formatInputArg(inputFormat, source, recipe.singleFrameOnly()),
                 GMRecipe.formatOutputArg(outputFormat, "-"),
                 recipe,
-                useShrinkHint);
+                automaticSizeHint);
     }
 
     private static List<String> buildRecipeCommand(
@@ -498,15 +497,13 @@ public final class GMClient implements AutoCloseable {
             String inputArg,
             String outputArg,
             GMRecipe recipe,
-            boolean useShrinkHint) {
+            Optional<String> automaticSizeHint) {
         List<String> cmd = new ArrayList<>();
         cmd.add("convert");
-        if (useShrinkHint || recipe.shrinkHint(inputFormat).isEmpty()) {
-            recipe.resolveSizeHint(inputFormat).ifPresent(hint -> {
-                cmd.add("-size");
-                cmd.add(hint);
-            });
-        }
+        recipe.explicitSizeHint().or(() -> automaticSizeHint).ifPresent(hint -> {
+            cmd.add("-size");
+            cmd.add(hint);
+        });
         cmd.add(inputArg);
         cmd.addAll(GMRecipe.inputNormalization(inputFormat));
         cmd.addAll(recipe.operations());
@@ -603,24 +600,24 @@ public final class GMClient implements AutoCloseable {
     private <T> GMResult<T> transformStream(
             SniffedStream sniffed, ImageFormat outFormat, GMRecipe recipe, StreamAction<T> action) {
         Duration timeout = recipe.timeout().orElse(config.slowLaneTimeout());
-        Optional<ShrinkHint> hint = recipe.shrinkHint(sniffed.format()).filter(ShrinkHint::needsImageSize);
+        Optional<ShrinkHint> hint = recipe.shrinkHint(sniffed.format());
         if (hint.isEmpty()) {
             return withSource(sniffed, timeout, (source, stdin, remaining) -> action.run(
-                    buildStreamCommand(sniffed.format(), source, outFormat, recipe, true), stdin, remaining));
+                    buildStreamCommand(sniffed.format(), source, outFormat, recipe, Optional.empty()), stdin, remaining));
         }
         long start = System.nanoTime();
         InputStream replay = new BufferedInputStream(sniffed.replay());
-        AtomicBoolean fits = new AtomicBoolean();
+        AtomicReference<Optional<String>> sizeHint = new AtomicReference<>(Optional.empty());
         Optional<GMResult<T>> failure = readInput(() -> {
             replay.mark(JpegSize.MAX_HEADER_BYTES);
-            fits.set(JpegSize.read(replay).filter(hint.get()::fits).isPresent());
+            sizeHint.set(JpegSize.read(replay).flatMap(hint.get()::argument));
             replay.reset();
         }, timeout);
         if (failure.isPresent()) {
             return failure.get();
         }
         return runWithRemaining(start, timeout, remaining -> action.run(
-                buildStreamCommand(sniffed.format(), "-", outFormat, recipe, fits.get()), replay, remaining));
+                buildStreamCommand(sniffed.format(), "-", outFormat, recipe, sizeHint.get()), replay, remaining));
     }
 
     private Path createSpoolFile() throws IOException {
@@ -680,12 +677,9 @@ public final class GMClient implements AutoCloseable {
                 : Optional.of(new GMResult.InvalidImage<>("Unable to read image stream", failure));
     }
 
-    /** Tells if the JPEG file is large enough for the hint. If the size is not known, the hint is not used. */
-    private static boolean canShrink(Optional<ShrinkHint> hint, Path file) throws IOException {
-        if (hint.isEmpty() || !hint.get().needsImageSize()) {
-            return true;
-        }
-        return JpegSize.read(file).filter(hint.get()::fits).isPresent();
+    /** Returns the size hint for a JPEG file, or empty if the file must be decoded at full size. */
+    private static Optional<String> sizeHint(Optional<ShrinkHint> hint, Path file) throws IOException {
+        return hint.isEmpty() ? Optional.empty() : JpegSize.read(file).flatMap(hint.get()::argument);
     }
 
     private static SniffedStream sniffAndReplay(InputStream input) throws IOException {

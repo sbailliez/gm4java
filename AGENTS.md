@@ -87,7 +87,7 @@ Every change must satisfy all reactor gates:
 - **DON'T** hand-edit generated files under `dev.sokwelabs.gmagick4j.ffm.raw`, `dev.sokwelabs.gmagick4j.ffm.enums`, or `*WandBase`. Modify `gmagick4j-ffm-generator` or `wand-api-manifest.json` and run `regenerate.sh`.
 - **DO** note the Wand API gap: `wand/magick_wand.h` has `MagickPingImage` for file paths, not `MagickPingImageBlob` for `byte[]`. `BlobPing` calls the MagickCore function `PingBlob` and reads the result with `TranslateText`, so `Image` and `ImageInfo` stay opaque pointers. Do not read or write their fields through struct offsets.
 - **DO** pin the decoder of a blob with a file name of `<prefix>:` (`MagickSetFilename`) and erase the name after the read. `MagickSetFormat` does not pin it: the content overrides the format. `PingBlob` has no file name parameter, so `BlobPing` first makes sure that `GetMagickFileFormat` finds the format of `ImageSniffer`.
-- **DON'T** give a JPEG size hint that is larger than the image. The decoder then enlarges the image.
+- **DON'T** give a JPEG size hint that is larger than the image. The decoder then enlarges the image. The hint must also not change the result: when you add an operation to `GMRecipe` or `GMPipeline`, add it to the safe lists of `ShrinkHint` only if it does not use the size or the positions of the pixels.
 
 ### JVM Memory & I/O Hygiene
 

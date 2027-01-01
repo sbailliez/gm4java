@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 
 class GMRecipeAndPipelineTest {
@@ -61,8 +62,10 @@ class GMRecipeAndPipelineTest {
                 .timeout(Duration.ofSeconds(5))
                 .build();
 
-        assertThat(thumb.resolveSizeHint(ImageFormat.JPEG)).contains("800x1000");
-        assertThat(thumb.resolveSizeHint(ImageFormat.PNG)).isEmpty();
+        JpegSize photo = new JpegSize(4000, 3000);
+        // The height of 500 is the largest target: 3000 or 4000 pixels become 1000 or more
+        assertThat(thumb.shrinkHint(ImageFormat.JPEG).orElseThrow().argument(photo)).contains("1334x1000");
+        assertThat(thumb.shrinkHint(ImageFormat.PNG)).isEmpty();
         assertThat(thumb.singleFrameOnly()).isTrue();
         assertThat(thumb.outputFormat()).contains(ImageFormat.WEBP);
         assertThat(thumb.timeout()).contains(Duration.ofSeconds(5));
@@ -73,13 +76,14 @@ class GMRecipeAndPipelineTest {
                 .sizeHint(1000, 1000)
                 .autoSizeHint(false)
                 .build();
-        assertThat(explicitHint.resolveSizeHint(ImageFormat.PNG)).contains("1000x1000");
+        assertThat(explicitHint.explicitSizeHint()).contains("1000x1000");
+        assertThat(explicitHint.shrinkHint(ImageFormat.JPEG)).isEmpty();
 
         GMRecipe disabledHint = GMRecipe.builder()
                 .resize(300, 300)
                 .autoSizeHint(false)
                 .build();
-        assertThat(disabledHint.resolveSizeHint(ImageFormat.JPEG)).isEmpty();
+        assertThat(disabledHint.shrinkHint(ImageFormat.JPEG)).isEmpty();
 
         GMRecipe animated = GMRecipe.builder()
                 .coalesce()
@@ -149,7 +153,12 @@ class GMRecipeAndPipelineTest {
         assertThat(pipeline.timeout()).contains(Duration.ofSeconds(15));
 
         List<String> cmd = pipeline.toCommandList(ImageFormat.JPEG);
-        assertThat(cmd).startsWith("convert", "-size", "2400x1800", "jpeg:in.jpg[0]", "-auto-orient", "-strip");
+        assertThat(cmd).startsWith("convert", "jpeg:in.jpg[0]", "-auto-orient", "-strip");
+        assertThat(pipeline.toCommandList(ImageFormat.JPEG, Optional.of("2400x1800")))
+                .startsWith("convert", "-size", "2400x1800", "jpeg:in.jpg[0]");
+        assertThat(pipeline.shrinkHint(ImageFormat.JPEG).orElseThrow().argument(new JpegSize(8000, 6000)))
+                .contains("3200x2400");
+        assertThat(pipeline.shrinkHint(ImageFormat.PNG)).isEmpty();
         assertThat(cmd).containsSequence("-write", "jpeg:large.jpg");
         assertThat(cmd).containsSequence("-write", "webp:med.webp");
         assertThat(cmd).containsSequence("thumb.png");
@@ -177,14 +186,6 @@ class GMRecipeAndPipelineTest {
         assertThatThrownBy(() -> GMPipeline.from(src).write(thumb).execute())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("detached");
-
-        // Single-dimension JPEG shrink-on-load hints
-        assertThat(GMRecipe.builder().resizeWidth(300).build().resolveSizeHint(ImageFormat.JPEG)).contains("600x");
-        assertThat(GMRecipe.builder().resizeHeight(250).build().resolveSizeHint(ImageFormat.JPEG)).contains("x500");
-        assertThat(GMPipeline.from(src).resizeWidth(300).write(thumb).build().toCommandList(ImageFormat.JPEG))
-                .containsSequence("-size", "600x");
-        assertThat(GMPipeline.from(src).resizeHeight(250).write(thumb).build().toCommandList(ImageFormat.JPEG))
-                .containsSequence("-size", "x500");
     }
 
     @Test

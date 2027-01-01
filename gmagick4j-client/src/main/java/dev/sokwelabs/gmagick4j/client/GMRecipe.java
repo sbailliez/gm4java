@@ -36,8 +36,6 @@ public final class GMRecipe {
     private final List<String> operations;
     private final @Nullable String explicitSizeHint;
     private final boolean autoSizeHint;
-    private final int maxResizeWidth;
-    private final int maxResizeHeight;
     private final boolean singleFrameOnly;
     private final @Nullable ImageFormat outputFormat;
     private final @Nullable Duration timeout;
@@ -46,8 +44,6 @@ public final class GMRecipe {
         this.operations = List.copyOf(builder.operations);
         this.explicitSizeHint = builder.explicitSizeHint;
         this.autoSizeHint = builder.autoSizeHint;
-        this.maxResizeWidth = builder.maxResizeWidth;
-        this.maxResizeHeight = builder.maxResizeHeight;
         this.singleFrameOnly = builder.singleFrameExplicit != null
                 ? builder.singleFrameExplicit
                 : !builder.hasCoalesce;
@@ -80,34 +76,15 @@ public final class GMRecipe {
         return singleFrameOnly;
     }
 
-    int maxResizeWidth() {
-        return maxResizeWidth;
-    }
-
-    int maxResizeHeight() {
-        return maxResizeHeight;
-    }
-
-    /**
-     * Resolves the {@code -size} decode hint for the given {@code inputFormat}.
-     * When no explicit hint is configured and {@code autoSizeHint} is enabled, JPEG inputs with positive resize
-     * targets automatically receive a {@code 2x} shrink-on-load hint. {@link GMClient} does not use the automatic hint
-     * for an image that is smaller than the hint, because the decoder would enlarge that image.
-     *
-     * @param inputFormat
-     *            the input image format
-     * @return the {@code WxH} size hint argument, or empty if none applies
-     */
-    public Optional<String> resolveSizeHint(ImageFormat inputFormat) {
-        return explicitSizeHint != null
-                ? Optional.of(explicitSizeHint)
-                : shrinkHint(inputFormat).map(ShrinkHint::argument);
+    Optional<String> explicitSizeHint() {
+        return Optional.ofNullable(explicitSizeHint);
     }
 
     /** Returns the automatic hint, or empty if the recipe has an explicit hint. */
     Optional<ShrinkHint> shrinkHint(ImageFormat inputFormat) {
-        return ShrinkHint.of(
-                autoSizeHint && explicitSizeHint == null, inputFormat, maxResizeWidth, maxResizeHeight);
+        return autoSizeHint && explicitSizeHint == null && inputFormat == ImageFormat.JPEG
+                ? ShrinkHint.of(operations)
+                : Optional.empty();
     }
 
     static String formatInputArg(ImageFormat format, String path, boolean singleFrameOnly) {
@@ -138,8 +115,6 @@ public final class GMRecipe {
         private final List<String> operations = new ArrayList<>();
         private @Nullable String explicitSizeHint;
         private boolean autoSizeHint = true;
-        private int maxResizeWidth;
-        private int maxResizeHeight;
         private @Nullable Boolean singleFrameExplicit;
         private boolean hasCoalesce;
         private @Nullable ImageFormat outputFormat;
@@ -155,7 +130,6 @@ public final class GMRecipe {
         public Builder resize(int width, int height, String modifier) {
             requirePositive(width, height);
             Objects.requireNonNull(modifier, "modifier");
-            recordResizeTarget(width, height);
             return option("-resize", width + "x" + height + modifier);
         }
 
@@ -163,7 +137,6 @@ public final class GMRecipe {
             if (width <= 0) {
                 throw new IllegalArgumentException("width must be positive");
             }
-            maxResizeWidth = Math.max(maxResizeWidth, width);
             return option("-resize", width + "x");
         }
 
@@ -171,13 +144,11 @@ public final class GMRecipe {
             if (height <= 0) {
                 throw new IllegalArgumentException("height must be positive");
             }
-            maxResizeHeight = Math.max(maxResizeHeight, height);
             return option("-resize", "x" + height);
         }
 
         public Builder thumbnail(int width, int height) {
             requirePositive(width, height);
-            recordResizeTarget(width, height);
             return option("-thumbnail", width + "x" + height);
         }
 
@@ -305,6 +276,15 @@ public final class GMRecipe {
             return this;
         }
 
+        /**
+         * Lets {@link GMClient} decode a large JPEG at a reduced size (the default). The client does this only if no
+         * operation before the first resize uses pixel sizes or positions. Thus {@code crop}, {@code trim},
+         * {@code border}, {@code extent}, and raw options before the resize prevent it.
+         *
+         * @param enabled
+         *            false to always decode at full size
+         * @return this builder
+         */
         public Builder autoSizeHint(boolean enabled) {
             this.autoSizeHint = enabled;
             return this;
@@ -331,11 +311,6 @@ public final class GMRecipe {
 
         public GMRecipe build() {
             return new GMRecipe(this);
-        }
-
-        private void recordResizeTarget(int width, int height) {
-            maxResizeWidth = Math.max(maxResizeWidth, width);
-            maxResizeHeight = Math.max(maxResizeHeight, height);
         }
     }
 
