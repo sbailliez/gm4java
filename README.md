@@ -1,6 +1,6 @@
 # gmagick4j
 
-[![CI](https://github.com/sbailliez/gm4java/actions/workflows/ci.yml/badge.svg)](https://github.com/sbailliez/gm4java/actions/workflows/ci.yml)
+[![CI](https://github.com/sokwelabs/gmagick4j/actions/workflows/ci.yml/badge.svg)](https://github.com/sokwelabs/gmagick4j/actions/workflows/ci.yml)
 
 GraphicsMagick interactive (`gm batch`) mode Java integration.
 
