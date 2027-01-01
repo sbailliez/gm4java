@@ -402,56 +402,77 @@ Supported runner modes:
 - `--vips-only` — `vips-ffm` workloads only (automatically locates macOS Homebrew dylibs in `/opt/homebrew/lib` or `/usr/local/lib`)
 - Any standard JMH arguments (for example `IdentifyBenchmark -f 1 -wi 2 -i 3`)
 
-### Fairness Controls
+### Comparison with `vips-ffm`
 
-All comparisons use identical deterministic photographic-like JPEG fixtures (gradient, shapes, and fine noise at `Q=90`), output `Q=85`, stripped metadata (`strip` / `keep=0`), `Lanczos` / `Lanczos3` resampling, single-threaded per-operation execution (`OMP_NUM_THREADS=1`, `ThreadsResource=1`, `vips_concurrency_set(1)`), and disabled libvips operation cache (`vips_cache_set_max(0)`).
+Use Linux for this comparison. Homebrew links libvips to `mozjpeg` and GraphicsMagick to `jpeg-turbo`, so on macOS you also compare two JPEG libraries. The `Dockerfile` builds GraphicsMagick 1.3.50 and libvips 8.19.0 with the same libjpeg-turbo:
 
-### Sample Results (JDK 25.0.5.1, macOS arm64, GM 1.3.49 vs `libvips` via `vips-ffm-core:1.11.2`)
+```bash
+./mvnw -pl gmagick4j-benchmarks -am package -DskipTests
+docker build -t gmagick4j-benchmarks -f gmagick4j-benchmarks/Dockerfile .
+docker run --rm -v "$PWD/gmagick4j-benchmarks/target:/work:ro" -w /work gmagick4j-benchmarks \
+  java --enable-native-access=ALL-UNNAMED -cp "classes:lib/*" \
+  dev.sokwelabs.gmagick4j.benchmarks.BenchmarkRunner --quick-vips
+```
 
-#### 1. `identify` (average time, lower is better)
+The two engines do the same work:
+
+- The source is the same JPEG (`Q=90`, 4:2:0, with noise). The 12 MP file has 3.2 MB.
+- The decoder reduces the image to the same size: 1000x750 for the 12 MP image, no reduction for 800x600.
+- The filter is `Lanczos` / `Lanczos3`. The output is `Q=85`, 4:2:0, with no metadata and with optimized Huffman tables.
+- The output files differ by 2 bytes or less, and the images agree with a PSNR of 45 dB or more.
+- One thread does one operation: `OMP_NUM_THREADS=1` and `vips_concurrency_set(1)`. To change it, set `-Dbenchmark.threadsPerOperation` and `OMP_NUM_THREADS` to the same value.
+- The operation cache of libvips is off, because each benchmark uses the same image again.
+
+### Results
+
+JDK 25, Ubuntu 26.04 in Docker on an Apple M5 Pro (18 CPUs), 2 forks of 3 iterations. CPU and memory include the `gm` processes. Memory is the peak (PSS) above an idle JVM.
+
+#### 1. `identify` (time for one image, lower is better)
 
 | Input | Size | `GMClient` | `GMFfm` | `vips-ffm` |
 |---|---|---:|---:|---:|
-| `Path` (header-only) | `800x600` | 0.085 ms | **0.048 ms** | 0.351 ms |
-| `Path` (header-only) | `4000x3000` | 0.091 ms | **0.046 ms** | 0.423 ms |
-| `byte[]` | `800x600` | 12.492 ms | **0.011 ms** | 0.032 ms |
-| `byte[]` | `4000x3000` | 11.772 ms | **0.062 ms** | 0.071 ms |
+| `Path` | `800x600` | 0.04 ms | **0.01 ms** | 0.04 ms |
+| `Path` | `4000x3000` | 0.04 ms | **0.01 ms** | 0.04 ms |
+| `byte[]` | `800x600` | 1.52 ms | **0.01 ms** | 0.02 ms |
+| `byte[]` | `4000x3000` | 1.53 ms | **0.07 ms** | 0.08 ms |
 
-The `byte[]` values of `GMFfm` and `vips-ffm` are from GM 1.3.50.
-
-#### 2. `byte[] -> resize(300x225) -> byte[]` (average time, lower is better)
+#### 2. `byte[]` to a 300x225 `byte[]` (time for one image, lower is better)
 
 | Path | `800x600` | `4000x3000` |
 |---|---:|---:|
-| `GMClient` batch + temp files | 5.566 ms | 31.624 ms |
-| `GMClient` streaming pipes | 15.159 ms | 42.388 ms |
-| `GMFfm` + DCT size hint | 4.999 ms | 29.271 ms |
-| `vips-ffm` `thumbnailBuffer` | **3.547 ms** | **26.463 ms** |
-| `GMFfm` no size hint | 5.345 ms | 99.611 ms |
-| `vips-ffm` `jpegloadBuffer` + `resize` (no shrink-on-load) | **2.646 ms** | **37.708 ms** |
+| `GMClient` batch + temp files | 5.25 ms | 30.4 ms |
+| `GMClient` streaming | 7.56 ms | 33.4 ms |
+| `GMFfm` `readBytesForResize` | 5.16 ms | 28.3 ms |
+| `vips-ffm` `thumbnailBuffer` | **2.64 ms** | **24.0 ms** |
+| `GMFfm` full decode | 5.16 ms | 102.1 ms |
+| `vips-ffm` full decode | **2.57 ms** | **35.7 ms** |
 
-#### 3. Fan-Out `4000x3000 -> 1600 + 800 + 300` (average time, lower is better)
+#### 3. `4000x3000` to 1600, 800, and 300 pixels (time for the 3 images, lower is better)
 
 | Strategy | `GMClient` | `GMFfm` | `vips-ffm` |
 |---|---:|---:|---:|
-| Single-decode cascade | 143.787 ms | 143.768 ms | **64.224 ms** |
-| Naive 3× separate decode | 191.950 ms | 301.086 ms | **113.286 ms** |
+| One decode | 156.0 ms | 156.8 ms | **57.5 ms** |
+| One decode for each size | 213.1 ms | 216.6 ms | **101.3 ms** |
+| Memory, one decode | 184 MiB | 181 MiB | **103 MiB** |
 
-#### 4. Concurrency scaling `800x600 -> 300x225` (throughput, higher is better)
+#### 4. Many threads, each makes 300x225 images (images per second, higher is better)
 
-| Implementation | 1 thread | 4 threads | 8 threads |
-|---|---:|---:|---:|
-| `GMClient` batch | 194.8 ops/s | 638.3 ops/s | 1,113.1 ops/s |
-| `GMClient` streaming | 55.6 ops/s | 195.6 ops/s | 279.1 ops/s |
-| `GMFfm` | 193.6 ops/s | **685.7 ops/s** | **1,253.5 ops/s** |
-| `vips-ffm` (`thumbnailBuffer`) | **278.2 ops/s** | 680.3 ops/s | 560.7 ops/s |
+| Source | Implementation | 1 thread | 4 threads | 8 threads | CPU per image, 1 / 8 threads | Memory, 8 threads |
+|---|---|---:|---:|---:|---:|---:|
+| `800x600` | `GMClient` batch | 188 | 736 | **1,261** | 5.5 / 6.5 ms | 158 MiB |
+| `800x600` | `GMClient` streaming | 131 | 474 | 848 | 8.2 / 10.0 ms | 178 MiB |
+| `800x600` | `GMFfm` | 197 | 725 | **1,254** | 5.2 / 6.4 ms | **105 MiB** |
+| `800x600` | `vips-ffm` | **375** | **1,211** | 973 | **2.9** / **5.8 ms** | 186 MiB |
+| `4000x3000` | `GMClient` batch | 34 | 133 | 244 | 29.7 / 33.1 ms | 147 MiB |
+| `4000x3000` | `GMClient` streaming | 30 | 113 | 197 | 37.7 / 47.0 ms | 179 MiB |
+| `4000x3000` | `GMFfm` | 36 | 133 | 250 | 28.7 / 32.1 ms | **133 MiB** |
+| `4000x3000` | `vips-ffm` | **41** | **157** | **293** | **25.0** / **27.3 ms** | 204 MiB |
 
-Key takeaways:
+What the results show:
 
-- **Header-only `identify(Path)`**: `GMFfm` (`0.046 ms`) and `GMClient` (`0.091 ms`) are **5–9× faster** than `vips-ffm` (`0.423 ms`) because `libvips` incurs loader/GObject setup overhead.
-- **Header-only `identify(byte[])`**: `GMFfm` (`0.062 ms`) and `vips-ffm` (`0.071 ms`) are almost the same on a 12 MP JPEG. `GMClient` starts a process for each call (`11.772 ms`).
-- **Single resize with DCT shrink-on-load**: `vips-ffm` (`26.5 ms`), `GMFfm` (`29.3 ms`), and `GMClient` batch (`31.6 ms`) are within ~20% on 12 MP JPEGs; without shrink-on-load, `libvips` is **2.6× faster** (`37.7 ms` vs `99.6 ms`).
-- **Fan-out & scaling**: `vips-ffm` leads single-thread 3-variant fan-out by **2.2×** (`64.2 ms` vs `143.8 ms`), while `GMFfm` (`1,253.5 ops/s`) and `GMClient` batch (`1,113.1 ops/s`) scale far better to 8 concurrent threads than `vips-ffm` (`560.7 ops/s`).
+- **libvips is faster when the engine processes many pixels.** It is 2.7 times faster for 3 sizes from one decode, and 2.9 times faster for a resize with a full decode. It uses 8-bit pixels and SIMD, and this GraphicsMagick build uses 16-bit pixels.
+- **For a thumbnail of a large JPEG, the difference is 15%.** libjpeg-turbo does most of the work, and the two engines use the same library.
+- **libvips is slower with 8 threads than with 4 threads on small images.** It has global locks for the setup of each operation, and the setup is a large part of a small image. More threads per operation make it worse: 713 images per second with 8.
 
 ## Credits & License
 

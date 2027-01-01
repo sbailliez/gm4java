@@ -24,6 +24,7 @@ import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Mode;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
@@ -42,6 +43,9 @@ import java.util.concurrent.TimeUnit;
 @OutputTimeUnit(TimeUnit.SECONDS)
 @State(Scope.Benchmark)
 public class ConcurrencyBenchmark {
+    @Param({"800x600", "4000x3000"})
+    private String size = "800x600";
+
     private GMClient client;
     private Path tempDir;
     private Path inputPath;
@@ -52,8 +56,7 @@ public class ConcurrencyBenchmark {
     public void setup() throws IOException {
         client = BenchmarkFixtures.createClient();
         tempDir = Files.createTempDirectory("gmagick4j-bench-concurrency-");
-        inputBytes = BenchmarkFixtures.createRealisticJpeg(
-                BenchmarkFixtures.SMALL_WIDTH, BenchmarkFixtures.SMALL_HEIGHT);
+        inputBytes = BenchmarkFixtures.createSource(size);
         inputPath = tempDir.resolve("input.jpg");
         Files.write(inputPath, inputBytes);
         recipe = GMRecipe.builder()
@@ -101,9 +104,8 @@ public class ConcurrencyBenchmark {
 
     @Benchmark
     public int gmFfmConcurrent() {
-        return GMFfm.run(session -> session.newWand()
-                .setSizeHint(BenchmarkFixtures.THUMB_WIDTH * 2, BenchmarkFixtures.THUMB_HEIGHT * 2)
-                .readBytes(inputBytes)
+        return GMFfm.run(session -> session
+                .readBytesForResize(inputBytes, BenchmarkFixtures.THUMB_WIDTH, BenchmarkFixtures.THUMB_HEIGHT)
                 .strip()
                 .resize(BenchmarkFixtures.THUMB_WIDTH, BenchmarkFixtures.THUMB_HEIGHT, FilterType.LANCZOS, 1.0)
                 .setCompressionQuality(BenchmarkFixtures.JPEG_QUALITY)

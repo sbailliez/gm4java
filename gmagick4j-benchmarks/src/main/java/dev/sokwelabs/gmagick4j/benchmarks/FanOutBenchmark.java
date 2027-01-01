@@ -124,17 +124,20 @@ public class FanOutBenchmark {
     @Benchmark
     public int gmFfmNaiveThreeBytes() {
         return GMFfm.run(session -> {
-            byte[] hero = session.readBytes(sourceBytes)
+            byte[] hero = session.readBytesForResize(
+                    sourceBytes, BenchmarkFixtures.HERO_WIDTH, BenchmarkFixtures.HERO_HEIGHT)
                     .strip()
                     .resize(BenchmarkFixtures.HERO_WIDTH, BenchmarkFixtures.HERO_HEIGHT, FilterType.LANCZOS, 1.0)
                     .setCompressionQuality(BenchmarkFixtures.JPEG_QUALITY)
                     .writeBytes("JPEG");
-            byte[] medium = session.readBytes(sourceBytes)
+            byte[] medium = session.readBytesForResize(
+                    sourceBytes, BenchmarkFixtures.MEDIUM_WIDTH, BenchmarkFixtures.MEDIUM_HEIGHT)
                     .strip()
                     .resize(BenchmarkFixtures.MEDIUM_WIDTH, BenchmarkFixtures.MEDIUM_HEIGHT, FilterType.LANCZOS, 1.0)
                     .setCompressionQuality(BenchmarkFixtures.JPEG_QUALITY)
                     .writeBytes("JPEG");
-            byte[] thumb = session.readBytes(sourceBytes)
+            byte[] thumb = session.readBytesForResize(
+                    sourceBytes, BenchmarkFixtures.THUMB_WIDTH, BenchmarkFixtures.THUMB_HEIGHT)
                     .strip()
                     .resize(BenchmarkFixtures.THUMB_WIDTH, BenchmarkFixtures.THUMB_HEIGHT, FilterType.LANCZOS, 1.0)
                     .setCompressionQuality(BenchmarkFixtures.JPEG_QUALITY)

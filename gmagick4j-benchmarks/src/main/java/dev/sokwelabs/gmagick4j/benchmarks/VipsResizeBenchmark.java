@@ -65,7 +65,8 @@ public class VipsResizeBenchmark {
                     blob,
                     BenchmarkFixtures.THUMB_WIDTH,
                     VipsOption.Int("height", BenchmarkFixtures.THUMB_HEIGHT),
-                    VipsOption.Enum("size", VipsSize.SIZE_FORCE));
+                    VipsOption.Enum("size", VipsSize.SIZE_FORCE),
+                    VipsOption.Boolean("no-rotate", true));
             return thumb.jpegsaveBuffer(VipsSupport.jpegSaveOptions()).getBytes();
         }
     }

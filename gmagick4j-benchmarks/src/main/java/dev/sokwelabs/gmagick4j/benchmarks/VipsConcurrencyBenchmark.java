@@ -24,6 +24,7 @@ import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Mode;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
@@ -34,19 +35,21 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Workload 4 ({@code vips-ffm}): concurrent throughput scaling (run with {@code -t 1}, {@code -t 4},
- * {@code -t 8}) with per-operation libvips concurrency pinned to {@code 1}.
+ * {@code -t 8}) with {@code benchmark.threadsPerOperation} libvips workers per operation.
  */
 @BenchmarkMode(Mode.Throughput)
 @OutputTimeUnit(TimeUnit.SECONDS)
 @State(Scope.Benchmark)
 public class VipsConcurrencyBenchmark {
+    @Param({"800x600", "4000x3000"})
+    private String size = "800x600";
+
     private byte[] inputBytes;
 
     @Setup(Level.Trial)
     public void setup() throws IOException {
         VipsSupport.ensureInitialized();
-        inputBytes = BenchmarkFixtures.createRealisticJpeg(
-                BenchmarkFixtures.SMALL_WIDTH, BenchmarkFixtures.SMALL_HEIGHT);
+        inputBytes = BenchmarkFixtures.createSource(size);
     }
 
     @Benchmark
@@ -58,7 +61,8 @@ public class VipsConcurrencyBenchmark {
                     blob,
                     BenchmarkFixtures.THUMB_WIDTH,
                     VipsOption.Int("height", BenchmarkFixtures.THUMB_HEIGHT),
-                    VipsOption.Enum("size", VipsSize.SIZE_FORCE));
+                    VipsOption.Enum("size", VipsSize.SIZE_FORCE),
+                    VipsOption.Boolean("no-rotate", true));
             return thumb.jpegsaveBuffer(VipsSupport.jpegSaveOptions()).getBytes().length;
         }
     }

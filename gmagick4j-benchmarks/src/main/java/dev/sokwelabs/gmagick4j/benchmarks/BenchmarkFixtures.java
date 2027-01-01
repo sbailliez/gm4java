@@ -19,6 +19,7 @@ import dev.sokwelabs.gmagick4j.client.GMClient;
 import dev.sokwelabs.gmagick4j.client.GMClientConfig;
 import dev.sokwelabs.gmagick4j.client.GMResult;
 import dev.sokwelabs.gmagick4j.ffm.GMFfm;
+import dev.sokwelabs.gmagick4j.ffm.enums.ResourceType;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -67,7 +68,14 @@ public final class BenchmarkFixtures {
     public static final int HERO_HEIGHT = 1200;
 
     private static final float SOURCE_JPEG_QUALITY = 0.90f;
-    private static final int WORKER_COUNT = 8;
+    /**
+     * Threads that each engine can use for one operation ({@code -Dbenchmark.threadsPerOperation}). It sets
+     * {@code OMP_NUM_THREADS} of {@code gm}, {@code ThreadsResource} of {@link GMFfm}, and the concurrency of libvips.
+     */
+    static final int THREADS_PER_OPERATION = Integer.getInteger("benchmark.threadsPerOperation", 1);
+
+    /** The pool must not limit the number of benchmark threads. */
+    private static final int WORKER_COUNT = Integer.getInteger("benchmark.workers", 16);
     private static final int NOISE_RANGE = 32;
     private static final int COLOR_MAX = 255;
     private static final int RED_SHIFT = 16;
@@ -82,20 +90,48 @@ public final class BenchmarkFixtures {
 
     /**
      * Creates a {@link GMClient} configured for fair comparison with {@link GMFfm} defaults
-     * ({@code OMP_NUM_THREADS=1}, {@code sniffInputs=true}, 8 fast/slow workers).
+     * ({@link #THREADS_PER_OPERATION}, {@code sniffInputs=true}).
      *
      * @return configured {@link GMClient}
      */
     public static GMClient createClient() {
         GMClientConfig config = GMClientConfig.builder()
-                .openMpThreads(1)
+                .openMpThreads(THREADS_PER_OPERATION)
                 .fastLaneWorkers(WORKER_COUNT)
                 .slowLaneWorkers(WORKER_COUNT)
                 .sniffInputs(true)
                 .build();
         GMClient client = GMClient.create(config);
-        GMFfm.ensureInitialized();
+        initializeFfm();
         return client;
+    }
+
+    /**
+     * Initializes {@link GMFfm} with {@link #THREADS_PER_OPERATION}. OpenMP applies {@code ThreadsResource} only to the
+     * thread that sets it. The environment variable applies to all the benchmark threads.
+     */
+    static void initializeFfm() {
+        String threads = Integer.toString(THREADS_PER_OPERATION);
+        if ("Linux".equals(System.getProperty("os.name")) && !threads.equals(System.getenv("OMP_NUM_THREADS"))) {
+            throw new IllegalStateException("Set the environment variable OMP_NUM_THREADS=" + threads);
+        }
+        GMFfm.ensureInitialized();
+        GMFfm.setResourceLimit(ResourceType.THREADS, THREADS_PER_OPERATION);
+    }
+
+    /**
+     * Returns the source image of a {@code size} parameter.
+     *
+     * @param size
+     *            {@code 800x600} or {@code 4000x3000}
+     * @return JPEG-encoded image bytes
+     * @throws IOException
+     *             if encoding fails
+     */
+    static byte[] createSource(String size) throws IOException {
+        return "4000x3000".equals(size)
+                ? createRealisticJpeg(LARGE_WIDTH, LARGE_HEIGHT)
+                : createRealisticJpeg(SMALL_WIDTH, SMALL_HEIGHT);
     }
 
     /**

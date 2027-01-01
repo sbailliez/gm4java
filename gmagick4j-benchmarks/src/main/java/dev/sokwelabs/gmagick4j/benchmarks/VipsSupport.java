@@ -38,12 +38,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Initialization and helper utilities for apples-to-apples {@code vips-ffm} benchmark runs.
- * Disables libvips's operation cache and pins per-operation concurrency to {@code 1} to match
- * {@code GMFfm} ({@code ThreadsResource=1}) and {@code GMClient} ({@code OMP_NUM_THREADS=1}).
+ * Disables the operation cache of libvips, because the benchmarks use the same image again and again.
  */
 public final class VipsSupport {
     private static final int VIPS_FOREIGN_KEEP_NONE = 0;
-    private static final int TARGET_CONCURRENCY = 1;
     private static final List<String> MAC_LIB_DIRS = List.of("/opt/homebrew/lib", "/usr/local/lib");
     private static final AtomicBoolean INITIALIZED = new AtomicBoolean(false);
 
@@ -51,7 +49,8 @@ public final class VipsSupport {
     }
 
     /**
-     * Initializes libvips once, disables its operation cache, and pins concurrency to {@code 1}.
+     * Initializes libvips once, disables its operation cache, and sets its concurrency to
+     * {@link BenchmarkFixtures#THREADS_PER_OPERATION}.
      */
     public static synchronized void ensureInitialized() {
         if (INITIALIZED.get()) {
@@ -60,7 +59,7 @@ public final class VipsSupport {
         configureMacOsLibPathsIfNeeded();
         Vips.init();
         Vips.disableOperationCache();
-        setConcurrency(TARGET_CONCURRENCY);
+        setConcurrency(BenchmarkFixtures.THREADS_PER_OPERATION);
         INITIALIZED.set(true);
     }
 
@@ -91,13 +90,15 @@ public final class VipsSupport {
     }
 
     /**
-     * Returns JPEG encode options matching {@link BenchmarkFixtures#JPEG_QUALITY} with metadata stripped.
+     * Returns JPEG encode options that match GraphicsMagick: {@link BenchmarkFixtures#JPEG_QUALITY}, no metadata, and
+     * optimized Huffman tables, which GraphicsMagick uses by default and libvips does not.
      *
      * @return {@code jpegsaveBuffer} options
      */
     public static VipsOption[] jpegSaveOptions() {
         return new VipsOption[] {
             VipsOption.Int("Q", BenchmarkFixtures.JPEG_QUALITY),
+            VipsOption.Boolean("optimize-coding", true),
             VipsOption.Enum("keep", VIPS_FOREIGN_KEEP_NONE)
         };
     }

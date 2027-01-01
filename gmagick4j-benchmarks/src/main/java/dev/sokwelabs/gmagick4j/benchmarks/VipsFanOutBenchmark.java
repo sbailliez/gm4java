@@ -59,21 +59,24 @@ public class VipsFanOutBenchmark {
                     blob,
                     BenchmarkFixtures.HERO_WIDTH,
                     VipsOption.Int("height", BenchmarkFixtures.HERO_HEIGHT),
-                    VipsOption.Enum("size", VipsSize.SIZE_FORCE))
+                    VipsOption.Enum("size", VipsSize.SIZE_FORCE),
+                    VipsOption.Boolean("no-rotate", true))
                     .copyMemory();
             byte[] hero = heroImg.jpegsaveBuffer(VipsSupport.jpegSaveOptions()).getBytes();
 
             VImage medImg = heroImg.thumbnailImage(
                     BenchmarkFixtures.MEDIUM_WIDTH,
                     VipsOption.Int("height", BenchmarkFixtures.MEDIUM_HEIGHT),
-                    VipsOption.Enum("size", VipsSize.SIZE_FORCE))
+                    VipsOption.Enum("size", VipsSize.SIZE_FORCE),
+                    VipsOption.Boolean("no-rotate", true))
                     .copyMemory();
             byte[] medium = medImg.jpegsaveBuffer(VipsSupport.jpegSaveOptions()).getBytes();
 
             VImage thumbImg = medImg.thumbnailImage(
                     BenchmarkFixtures.THUMB_WIDTH,
                     VipsOption.Int("height", BenchmarkFixtures.THUMB_HEIGHT),
-                    VipsOption.Enum("size", VipsSize.SIZE_FORCE));
+                    VipsOption.Enum("size", VipsSize.SIZE_FORCE),
+                    VipsOption.Boolean("no-rotate", true));
             byte[] thumb = thumbImg.jpegsaveBuffer(VipsSupport.jpegSaveOptions()).getBytes();
             return hero.length + medium.length + thumb.length;
         }
@@ -86,17 +89,20 @@ public class VipsFanOutBenchmark {
             byte[] hero = VImage.thumbnailBuffer(
                     arena, blob, BenchmarkFixtures.HERO_WIDTH,
                     VipsOption.Int("height", BenchmarkFixtures.HERO_HEIGHT),
-                    VipsOption.Enum("size", VipsSize.SIZE_FORCE))
+                    VipsOption.Enum("size", VipsSize.SIZE_FORCE),
+                    VipsOption.Boolean("no-rotate", true))
                     .jpegsaveBuffer(VipsSupport.jpegSaveOptions()).getBytes();
             byte[] medium = VImage.thumbnailBuffer(
                     arena, blob, BenchmarkFixtures.MEDIUM_WIDTH,
                     VipsOption.Int("height", BenchmarkFixtures.MEDIUM_HEIGHT),
-                    VipsOption.Enum("size", VipsSize.SIZE_FORCE))
+                    VipsOption.Enum("size", VipsSize.SIZE_FORCE),
+                    VipsOption.Boolean("no-rotate", true))
                     .jpegsaveBuffer(VipsSupport.jpegSaveOptions()).getBytes();
             byte[] thumb = VImage.thumbnailBuffer(
                     arena, blob, BenchmarkFixtures.THUMB_WIDTH,
                     VipsOption.Int("height", BenchmarkFixtures.THUMB_HEIGHT),
-                    VipsOption.Enum("size", VipsSize.SIZE_FORCE))
+                    VipsOption.Enum("size", VipsSize.SIZE_FORCE),
+                    VipsOption.Boolean("no-rotate", true))
                     .jpegsaveBuffer(VipsSupport.jpegSaveOptions()).getBytes();
             return hero.length + medium.length + thumb.length;
         }

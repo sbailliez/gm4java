@@ -31,6 +31,12 @@ public final class BenchmarkRunner {
     private static final int QUICK_ITERATIONS = 3;
     private static final int[] SCALING_THREADS = { 1, 4, 8 };
 
+    /** The fixed heap has the same size in each run, so a memory difference comes from native code. */
+    private static final String[] JVM_ARGS = {
+        "--enable-native-access=ALL-UNNAMED", "-Xms512m", "-Xmx512m", "-XX:+AlwaysPreTouch"
+    };
+    private static final boolean LINUX = "Linux".equals(System.getProperty("os.name"));
+
     private BenchmarkRunner() {
     }
 
@@ -73,13 +79,14 @@ public final class BenchmarkRunner {
                     .include(exactClassPattern(VipsResizeBenchmark.class))
                     .include(exactClassPattern(VipsFanOutBenchmark.class));
         }
+        addResourceProfiler(singleBuilder);
         Options singleThread = singleBuilder
                 .warmupIterations(QUICK_WARMUPS)
                 .warmupTime(TimeValue.seconds(1))
                 .measurementIterations(QUICK_ITERATIONS)
                 .measurementTime(TimeValue.seconds(1))
                 .forks(1)
-                .jvmArgsAppend("--enable-native-access=ALL-UNNAMED")
+                .jvmArgsAppend(JVM_ARGS)
                 .addProfiler(GCProfiler.class)
                 .build();
         new Runner(singleThread).run();
@@ -92,6 +99,7 @@ public final class BenchmarkRunner {
             if (includeVips) {
                 scalingBuilder.include(exactClassPattern(VipsConcurrencyBenchmark.class));
             }
+            addResourceProfiler(scalingBuilder);
             Options scaling = scalingBuilder
                     .threads(threads)
                     .warmupIterations(QUICK_WARMUPS)
@@ -99,9 +107,15 @@ public final class BenchmarkRunner {
                     .measurementIterations(QUICK_ITERATIONS)
                     .measurementTime(TimeValue.seconds(1))
                     .forks(1)
-                    .jvmArgsAppend("--enable-native-access=ALL-UNNAMED")
+                    .jvmArgsAppend(JVM_ARGS)
                     .build();
             new Runner(scaling).run();
+        }
+    }
+
+    private static void addResourceProfiler(OptionsBuilder builder) {
+        if (LINUX) {
+            builder.include(exactClassPattern(BaselineBenchmark.class)).addProfiler(ProcessTreeProfiler.class);
         }
     }
 

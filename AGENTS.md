@@ -98,7 +98,10 @@ Every change must satisfy all reactor gates:
 ### Benchmarking (`gmagick4j-benchmarks`)
 
 - **DO** keep optional third-party libraries (e.g., `vips-ffm`) in separate `Vips*Benchmark` classes so forked JMH VMs never cross-contaminate native libraries and GM-only runs never require `libvips`.
-- **DO** enforce apples-to-apples controls across engines: identical deterministic photographic-like JPEG fixtures, output `Q=85`, metadata stripped (`strip` / `keep=0`), `Lanczos` / `Lanczos3`, single thread per operation (`OMP_NUM_THREADS=1`, `ThreadsResource=1`, `vips_concurrency_set(1)`), and disabled libvips operation cache (`vips_cache_set_max(0)`).
+- **DO** keep the two engines equal: the same JPEG fixtures, the same decoded size, output `Q=85` with optimized Huffman tables (`optimize-coding`) and no metadata, `Lanczos` / `Lanczos3`, one thread per operation (`OMP_NUM_THREADS=1`, `vips_concurrency_set(1)`), and no libvips operation cache. After a change, compare the output files.
+- **DO** run the `vips-ffm` comparison in `gmagick4j-benchmarks/Dockerfile`. Homebrew links libvips to `mozjpeg` and GraphicsMagick to `jpeg-turbo`.
+- **DO** set `OMP_NUM_THREADS`. `ThreadsResource` applies only to the thread that sets it, because OpenMP keeps the number for each thread.
+- **DO** use `ProcessTreeProfiler` (Linux) for CPU time and memory. A JVM profiler does not see the `gm` processes of `GMClient`.
 - **DON'T** enable `maven-shade-plugin` unless required; `gmagick4j-benchmarks` uses `maven-dependency-plugin:build-classpath` (`target/runtime.classpath`) so offline builds work cleanly.
 - **DO** remember that JMH forked VMs communicate over loopback TCP sockets, so sandboxed environments without loopback access must allow networking when running JMH forks.
 
