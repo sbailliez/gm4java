@@ -29,6 +29,7 @@ import java.lang.foreign.Arena;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -41,6 +42,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@link #allowUntrustedInput()} to explicitly opt out.
  */
 public final class GMSession implements AutoCloseable {
+    /** A JPEG decodes at 2 times the output size or more, so the resize filter has sufficient pixels. */
+    private static final int SHRINK_HINT_MULTIPLIER = 2;
+
     private final Arena arena;
     private final Runnable onClose;
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -164,6 +168,42 @@ public final class GMSession implements AutoCloseable {
     }
 
     /**
+     * Reads an encoded image that the caller will make smaller. A JPEG decodes at a reduced size, which is much faster
+     * for a large image. The result has at least 2 times the output size, or the full size if the image is smaller, so
+     * the caller must still resize it. Other formats decode at full size.
+     *
+     * @param bytes
+     *            encoded image bytes
+     * @param maxOutputWidth
+     *            width of the largest output, in the pixel order of the file (before {@code autoOrient})
+     * @param maxOutputHeight
+     *            height of the largest output, in the pixel order of the file (before {@code autoOrient})
+     * @return loaded wand
+     */
+    public MagickWand readBytesForResize(byte[] bytes, int maxOutputWidth, int maxOutputHeight) {
+        Objects.requireNonNull(bytes, "bytes must not be null");
+        if (maxOutputWidth <= 0 || maxOutputHeight <= 0) {
+            throw new IllegalArgumentException("maxOutputWidth and maxOutputHeight must be positive");
+        }
+        checkOpen();
+        ImageFormat format = allowUntrusted ? ImageSniffer.sniff(bytes) : sniffBytesOrThrow(bytes);
+        MagickWand wand = newWand();
+        int hintWidth = shrinkHint(maxOutputWidth);
+        int hintHeight = shrinkHint(maxOutputHeight);
+        // A hint that is larger than the image makes the JPEG decoder enlarge the image
+        if (format == ImageFormat.JPEG && BlobPing.ping(bytes, format)
+                .filter(meta -> meta.width() >= hintWidth && meta.height() >= hintHeight)
+                .isPresent()) {
+            wand.setSizeHint(hintWidth, hintHeight);
+        }
+        return wand.readBytes(bytes, format.isSafeRaster() ? format : ImageFormat.UNKNOWN);
+    }
+
+    private static int shrinkHint(int size) {
+        return (int) Math.min(Integer.MAX_VALUE, (long) size * SHRINK_HINT_MULTIPLIER);
+    }
+
+    /**
      * Reads an encoded image from {@code bytes} into a new {@link MagickWand} with an optional format hint.
      * When input filtering is enabled (the default), {@code bytes} are always sniffed regardless of {@code format},
      * non-safe/unknown content is rejected, and any explicit hint must match the sniffed format.
@@ -242,13 +282,22 @@ public final class GMSession implements AutoCloseable {
     }
 
     /**
-     * Identifies an encoded image from memory bytes.
+     * Identifies an encoded image from memory bytes. For JPEG, PNG, HEIF, and AVIF this reads only the header. Other
+     * formats, and all images after {@link #allowUntrustedInput()}, are decoded.
      *
      * @param bytes
      *            encoded image bytes
      * @return typed {@link ImageMetadata}
      */
     public ImageMetadata identify(byte[] bytes) {
+        Objects.requireNonNull(bytes, "bytes must not be null");
+        checkOpen();
+        if (!allowUntrusted) {
+            Optional<ImageMetadata> header = BlobPing.ping(bytes, sniffBytesOrThrow(bytes));
+            if (header.isPresent()) {
+                return header.get();
+            }
+        }
         return readBytes(bytes).identifyMetadata();
     }
 

@@ -216,14 +216,20 @@ public final class MagickWand extends MagickWandBase {
     public MagickWand readBytes(byte[] bytes, ImageFormat format) {
         Objects.requireNonNull(bytes, "bytes must not be null");
         Objects.requireNonNull(format, "format must not be null");
-        if (format != ImageFormat.UNKNOWN) {
-            format.gmPrefix().ifPresent(this::setFormat);
-        }
+        Optional<String> prefix = format.gmPrefix();
+        prefix.ifPresent(this::setFormat);
         try (Arena scratch = Arena.ofConfined()) {
-            MemorySegment nativeBytes = scratch.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
-            checkPass(
-                    MagickWandRaw.magickReadImageBlob(handle, nativeBytes, bytes.length),
-                    "MagickReadImageBlob");
+            // Without a prefix in the file name, the content selects the decoder and overrides setFormat
+            prefix.ifPresent(p -> setFilename(scratch, p + ":"));
+            try {
+                MemorySegment nativeBytes = scratch.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
+                checkPass(
+                        MagickWandRaw.magickReadImageBlob(handle, nativeBytes, bytes.length),
+                        "MagickReadImageBlob");
+            } finally {
+                // A prefix that stays would also select the encoder
+                prefix.ifPresent(_ -> setFilename(scratch, ""));
+            }
         }
         return normalizeHeifOrientation();
     }
@@ -232,6 +238,10 @@ public final class MagickWand extends MagickWandBase {
      * Resets the orientation of a HEIF or AVIF image. Its pixels are upright after the decode, but GraphicsMagick keeps
      * the EXIF orientation that describes the rotation it already applied.
      */
+    private void setFilename(Arena scratch, String filename) {
+        checkPass(MagickWandRaw.magickSetFilename(handle, scratch.allocateFrom(filename)), "MagickSetFilename");
+    }
+
     private MagickWand normalizeHeifOrientation() {
         if (ImageFormat.fromGmName(getImageFormat()).isHeifContainer()
                 && getImageOrientation() != OrientationType.UNDEFINED) {

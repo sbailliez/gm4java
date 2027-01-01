@@ -75,7 +75,7 @@ Every change must satisfy all reactor gates:
 
 ### Java 25 FFM & Native Interop (`gmagick4j-ffm`, `gmagick4j-ffm-generator`)
 
-- **DO** bind only opaque Wand handles (`MagickWand`, `PixelWand`, `DrawingWand`) plus the minimal MagickCore lifecycle/resource API. **DON'T** bind internal MagickCore structs (`Image`, `ImageInfo`, etc.) whose layouts vary across Q8/Q16/Q32 builds.
+- **DO** bind only opaque Wand handles (`MagickWand`, `PixelWand`, `DrawingWand`) plus the MagickCore functions in `ClangAstParser.CORE_ALLOWLIST` (lifecycle, resources, and `PingBlob`). **DON'T** bind internal MagickCore structs (`Image`, `ImageInfo`, etc.) whose layouts vary across Q8/Q16/Q32 builds.
 - **DO** initialize GraphicsMagick once with `InitializeMagickEx(NULL, MAGICK_OPT_NO_SIGNAL_HANDER, NULL)` (preserves HotSpot signal handlers) and default `ThreadsResource=1`.
 - **DO** create new wands by cloning a single empty template wand per type under lock rather than calling `New*Wand()` concurrently (avoids MT-unsafe `setlocale(3)`).
 - **DO** bind all wands to the session's `Arena.ofConfined()`, keep `GMSession.close()` owner-thread-safe, and use short-lived scratch arenas for temporary C strings and out-parameters.
@@ -85,7 +85,9 @@ Every change must satisfy all reactor gates:
 - **DO** change the GraphicsMagick version of CI in `.github/actions/graphicsmagick/build.sh` (SHA-256 of each version), the default in `action.yml`, and the matrix in `ci.yml`. If `MIN_VERSION` changes, change the oldest version of the matrix also.
 - **DO** keep support for `--enable-symbol-prefix` (`Gm*`-prefixed symbols) and macOS/Linux/Windows library search paths in `NativeBindings`.
 - **DON'T** hand-edit generated files under `dev.sokwelabs.gmagick4j.ffm.raw`, `dev.sokwelabs.gmagick4j.ffm.enums`, or `*WandBase`. Modify `gmagick4j-ffm-generator` or `wand-api-manifest.json` and run `regenerate.sh`.
-- **DO** note the Wand API gap: `wand/magick_wand.h` has `MagickPingImage` for file paths, not `MagickPingImageBlob` for `byte[]` (hence `GMFfm.identify(byte[])` decodes). Do not work around this by coupling FFM to unstable MagickCore `Image` struct offsets.
+- **DO** note the Wand API gap: `wand/magick_wand.h` has `MagickPingImage` for file paths, not `MagickPingImageBlob` for `byte[]`. `BlobPing` calls the MagickCore function `PingBlob` and reads the result with `TranslateText`, so `Image` and `ImageInfo` stay opaque pointers. Do not read or write their fields through struct offsets.
+- **DO** pin the decoder of a blob with a file name of `<prefix>:` (`MagickSetFilename`) and erase the name after the read. `MagickSetFormat` does not pin it: the content overrides the format. `PingBlob` has no file name parameter, so `BlobPing` first makes sure that `GetMagickFileFormat` finds the format of `ImageSniffer`.
+- **DON'T** give a JPEG size hint that is larger than the image. The decoder then enlarges the image.
 
 ### JVM Memory & I/O Hygiene
 
