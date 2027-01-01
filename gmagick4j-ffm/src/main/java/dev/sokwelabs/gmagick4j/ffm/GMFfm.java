@@ -22,6 +22,7 @@ import dev.sokwelabs.gmagick4j.ffm.raw.MagickCoreRaw;
 import dev.sokwelabs.gmagick4j.ffm.raw.MagickWandRaw;
 import dev.sokwelabs.gmagick4j.ffm.raw.NativeBindings;
 import dev.sokwelabs.gmagick4j.ffm.raw.PixelWandRaw;
+import dev.sokwelabs.gmagick4j.ffm.raw.ResourceLimiter;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -36,9 +37,9 @@ import java.util.function.Function;
  * <p>
  * Initialization runs once per JVM using {@code InitializeMagickEx(NULL, MAGICK_OPT_NO_SIGNAL_HANDER, NULL)} so
  * GraphicsMagick never installs POSIX {@code SIGSEGV}/{@code SIGABRT} signal handlers that would conflict with HotSpot.
- * By default, {@link ResourceType#THREADS} is capped at {@code 1} to prevent OpenMP thread oversubscription on JVM
- * servers. One empty template wand of each kind is allocated once under lock and cloned per request so
- * {@code New*Wand()}'s MT-unsafe {@code setlocale(3)} calls never race across concurrent threads.
+ * By default, {@link ResourceType#THREADS} is capped at {@code 1} in each thread that uses a wand, to prevent OpenMP
+ * thread oversubscription on JVM servers. One empty template wand of each kind is allocated once under lock and cloned
+ * per request so {@code New*Wand()}'s MT-unsafe {@code setlocale(3)} calls never race across concurrent threads.
  */
 public final class GMFfm {
     /**
@@ -143,8 +144,7 @@ public final class GMFfm {
             throw new IllegalArgumentException("limit must not be negative: " + limit);
         }
         ensureInitialized();
-        int status = MagickCoreRaw.setMagickResourceLimit(type.nativeValue(), limit);
-        if (status == 0) {
+        if (!ResourceLimiter.set(type, limit)) {
             throw new GMFfmException(
                     ExceptionType.RESOURCE_LIMIT_ERROR,
                     "Failed to set resource limit " + type + " to " + limit,

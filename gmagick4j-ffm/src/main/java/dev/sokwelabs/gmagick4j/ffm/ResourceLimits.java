@@ -17,7 +17,7 @@ package dev.sokwelabs.gmagick4j.ffm;
 
 import dev.sokwelabs.gmagick4j.ffm.enums.ExceptionType;
 import dev.sokwelabs.gmagick4j.ffm.enums.ResourceType;
-import dev.sokwelabs.gmagick4j.ffm.raw.MagickCoreRaw;
+import dev.sokwelabs.gmagick4j.ffm.raw.ResourceLimiter;
 import dev.sokwelabs.gmagick4j.ffm.raw.NativeBindings;
 import org.jspecify.annotations.Nullable;
 
@@ -124,8 +124,7 @@ public record ResourceLimits(
             return;
         }
         Objects.requireNonNull(NativeBindings.C_LONG);
-        int status = MagickCoreRaw.setMagickResourceLimit(type.nativeValue(), value);
-        if (status == 0) {
+        if (!ResourceLimiter.set(type, value)) {
             throw new GMFfmException(
                     ExceptionType.RESOURCE_LIMIT_ERROR,
                     "Failed to set resource limit " + type + " to " + value,

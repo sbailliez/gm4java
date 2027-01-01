@@ -23,6 +23,7 @@ import dev.sokwelabs.gmagick4j.ffm.GMFfmException;
 import dev.sokwelabs.gmagick4j.ffm.enums.ExceptionType;
 import dev.sokwelabs.gmagick4j.ffm.enums.OrientationType;
 import dev.sokwelabs.gmagick4j.ffm.raw.MagickWandRaw;
+import dev.sokwelabs.gmagick4j.ffm.raw.ResourceLimiter;
 import dev.sokwelabs.gmagick4j.ffm.raw.NativeBindings;
 
 import java.lang.foreign.Arena;
@@ -84,6 +85,7 @@ public final class MagickWand extends MagickWandBase {
 
     @Override
     protected MemorySegment handle() {
+        ResourceLimiter.applyToCurrentThread();
         return handle;
     }
 
