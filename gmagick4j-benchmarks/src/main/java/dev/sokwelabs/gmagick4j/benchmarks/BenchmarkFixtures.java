@@ -106,15 +106,8 @@ public final class BenchmarkFixtures {
         return client;
     }
 
-    /**
-     * Initializes {@link GMFfm} with {@link #THREADS_PER_OPERATION}. OpenMP applies {@code ThreadsResource} only to the
-     * thread that sets it. The environment variable applies to all the benchmark threads.
-     */
+    /** Initializes {@link GMFfm} with {@link #THREADS_PER_OPERATION}. */
     static void initializeFfm() {
-        String threads = Integer.toString(THREADS_PER_OPERATION);
-        if ("Linux".equals(System.getProperty("os.name")) && !threads.equals(System.getenv("OMP_NUM_THREADS"))) {
-            throw new IllegalStateException("Set the environment variable OMP_NUM_THREADS=" + threads);
-        }
         GMFfm.ensureInitialized();
         GMFfm.setResourceLimit(ResourceType.THREADS, THREADS_PER_OPERATION);
     }

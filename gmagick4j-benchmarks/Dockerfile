@@ -12,8 +12,7 @@ RUN bash /build-gm.sh 1.3.50 /opt/gm
 ENV PATH=/opt/gm/bin:/opt/vips/bin:$PATH \
     LD_LIBRARY_PATH=/opt/vips/lib:/opt/gm/lib \
     GMAGICK4J_CORE_LIB=/opt/gm/lib/libGraphicsMagick.so \
-    GMAGICK4J_WAND_LIB=/opt/gm/lib/libGraphicsMagickWand.so \
-    OMP_NUM_THREADS=1
+    GMAGICK4J_WAND_LIB=/opt/gm/lib/libGraphicsMagickWand.so
 
 WORKDIR /vips
 RUN curl -fsSL --retry 3 -o vips.tar.xz \

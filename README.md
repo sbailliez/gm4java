@@ -382,97 +382,15 @@ The generated layers (`dev.sokwelabs.gmagick4j.ffm.raw`, `dev.sokwelabs.gmagick4
 
 ## Benchmarks (`gmagick4j-benchmarks`)
 
-The `gmagick4j-benchmarks` module provides a JMH suite covering four workloads — `Identify`, `Resize`, `FanOut`, and `Concurrency` (1/4/8 threads) — comparing `GMClient` (warm `gm batch` and zero-temp-file streaming), `GMFfm`, and optional `vips-ffm` (`com.lopcode.vips-ffm:vips-ffm-core:1.11.2`).
+The `gmagick4j-benchmarks` module compares `GMClient`, `GMFfm`, and libvips (through `vips-ffm`). [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the commands, all the results, and the settings that make a comparison unfair.
 
-### Running the Suite
-
-`vips-ffm` benchmarks live in separate classes, so GM-only runs never load `libvips` and normal Maven builds never require `libvips-dev`:
-
-```bash
-./mvnw -pl gmagick4j-benchmarks -am package -DskipTests
-java --enable-native-access=ALL-UNNAMED \
-  -cp "gmagick4j-benchmarks/target/classes:$(cat gmagick4j-benchmarks/target/runtime.classpath)" \
-  dev.sokwelabs.gmagick4j.benchmarks.BenchmarkRunner --quick
-```
-
-Supported runner modes:
-
-- `--quick` — GM-only 4-workload quick suite (no `libvips` required)
-- `--quick-vips` (or `--quick --with-vips`) — full 3-way comparison (`GMClient` vs `GMFfm` vs `vips-ffm`)
-- `--vips-only` — `vips-ffm` workloads only (automatically locates macOS Homebrew dylibs in `/opt/homebrew/lib` or `/usr/local/lib`)
-- Any standard JMH arguments (for example `IdentifyBenchmark -f 1 -wi 2 -i 3`)
-
-### Comparison with `vips-ffm`
-
-Use Linux for this comparison. Homebrew links libvips to `mozjpeg` and GraphicsMagick to `jpeg-turbo`, so on macOS you also compare two JPEG libraries. The `Dockerfile` builds GraphicsMagick 1.3.50 and libvips 8.19.0 with the same libjpeg-turbo:
-
-```bash
-./mvnw -pl gmagick4j-benchmarks -am package -DskipTests
-docker build -t gmagick4j-benchmarks -f gmagick4j-benchmarks/Dockerfile .
-docker run --rm -v "$PWD/gmagick4j-benchmarks/target:/work:ro" -w /work gmagick4j-benchmarks \
-  java --enable-native-access=ALL-UNNAMED -cp "classes:lib/*" \
-  dev.sokwelabs.gmagick4j.benchmarks.BenchmarkRunner --quick-vips
-```
-
-The two engines do the same work:
-
-- The source is the same JPEG (`Q=90`, 4:2:0, with noise). The 12 MP file has 3.2 MB.
-- The decoder reduces the image to the same size: 1000x750 for the 12 MP image, no reduction for 800x600.
-- The filter is `Lanczos` / `Lanczos3`. The output is `Q=85`, 4:2:0, with no metadata and with optimized Huffman tables.
-- The output files differ by 2 bytes or less, and the images agree with a PSNR of 45 dB or more.
-- One thread does one operation: `OMP_NUM_THREADS=1` and `vips_concurrency_set(1)`. To change it, set `-Dbenchmark.threadsPerOperation` and `OMP_NUM_THREADS` to the same value.
-- The operation cache of libvips is off, because each benchmark uses the same image again.
-
-### Results
-
-JDK 25, Ubuntu 26.04 in Docker on an Apple M5 Pro (18 CPUs), 2 forks of 3 iterations. CPU and memory include the `gm` processes. Memory is the peak (PSS) above an idle JVM.
-
-#### 1. `identify` (time for one image, lower is better)
-
-| Input | Size | `GMClient` | `GMFfm` | `vips-ffm` |
-|---|---|---:|---:|---:|
-| `Path` | `800x600` | 0.04 ms | **0.01 ms** | 0.04 ms |
-| `Path` | `4000x3000` | 0.04 ms | **0.01 ms** | 0.04 ms |
-| `byte[]` | `800x600` | 1.52 ms | **0.01 ms** | 0.02 ms |
-| `byte[]` | `4000x3000` | 1.53 ms | **0.07 ms** | 0.08 ms |
-
-#### 2. `byte[]` to a 300x225 `byte[]` (time for one image, lower is better)
-
-| Path | `800x600` | `4000x3000` |
-|---|---:|---:|
-| `GMClient` batch + temp files | 5.25 ms | 30.4 ms |
-| `GMClient` streaming | 7.56 ms | 33.4 ms |
-| `GMFfm` `readBytesForResize` | 5.16 ms | 28.3 ms |
-| `vips-ffm` `thumbnailBuffer` | **2.64 ms** | **24.0 ms** |
-| `GMFfm` full decode | 5.16 ms | 102.1 ms |
-| `vips-ffm` full decode | **2.57 ms** | **35.7 ms** |
-
-#### 3. `4000x3000` to 1600, 800, and 300 pixels (time for the 3 images, lower is better)
-
-| Strategy | `GMClient` | `GMFfm` | `vips-ffm` |
+| One thread, lower is better | `GMClient` batch | `GMFfm` | `vips-ffm` |
 |---|---:|---:|---:|
-| One decode | 156.0 ms | 156.8 ms | **57.5 ms** |
-| One decode for each size | 213.1 ms | 216.6 ms | **101.3 ms** |
-| Memory, one decode | 184 MiB | 181 MiB | **103 MiB** |
+| 800x600 JPEG to 300x225 | 5.3 ms | 5.2 ms | **2.6 ms** |
+| 4000x3000 JPEG to 300x225 | 30.4 ms | 28.3 ms | **24.0 ms** |
+| 4000x3000 JPEG to 3 sizes, one decode | 156.0 ms | 156.8 ms | **57.5 ms** |
 
-#### 4. Many threads, each makes 300x225 images (images per second, higher is better)
-
-| Source | Implementation | 1 thread | 4 threads | 8 threads | CPU per image, 1 / 8 threads | Memory, 8 threads |
-|---|---|---:|---:|---:|---:|---:|
-| `800x600` | `GMClient` batch | 188 | 736 | **1,261** | 5.5 / 6.5 ms | 158 MiB |
-| `800x600` | `GMClient` streaming | 131 | 474 | 848 | 8.2 / 10.0 ms | 178 MiB |
-| `800x600` | `GMFfm` | 197 | 725 | **1,254** | 5.2 / 6.4 ms | **105 MiB** |
-| `800x600` | `vips-ffm` | **375** | **1,211** | 973 | **2.9** / **5.8 ms** | 186 MiB |
-| `4000x3000` | `GMClient` batch | 34 | 133 | 244 | 29.7 / 33.1 ms | 147 MiB |
-| `4000x3000` | `GMClient` streaming | 30 | 113 | 197 | 37.7 / 47.0 ms | 179 MiB |
-| `4000x3000` | `GMFfm` | 36 | 133 | 250 | 28.7 / 32.1 ms | **133 MiB** |
-| `4000x3000` | `vips-ffm` | **41** | **157** | **293** | **25.0** / **27.3 ms** | 204 MiB |
-
-What the results show:
-
-- **libvips is faster when the engine processes many pixels.** It is 2.7 times faster for 3 sizes from one decode, and 2.9 times faster for a resize with a full decode. It uses 8-bit pixels and SIMD, and this GraphicsMagick build uses 16-bit pixels.
-- **For a thumbnail of a large JPEG, the difference is 15%.** libjpeg-turbo does most of the work, and the two engines use the same library.
-- **libvips is slower with 8 threads than with 4 threads on small images.** It has global locks for the setup of each operation, and the setup is a large part of a small image. More threads per operation make it worse: 713 images per second with 8.
+Use these values as a guide only, and measure your own images on your own server.
 
 ## Credits & License
 

@@ -77,6 +77,7 @@ Every change must satisfy all reactor gates:
 
 - **DO** bind only opaque Wand handles (`MagickWand`, `PixelWand`, `DrawingWand`) plus the MagickCore functions in `ClangAstParser.CORE_ALLOWLIST` (lifecycle, resources, and `PingBlob`). **DON'T** bind internal MagickCore structs (`Image`, `ImageInfo`, etc.) whose layouts vary across Q8/Q16/Q32 builds.
 - **DO** initialize GraphicsMagick once with `InitializeMagickEx(NULL, MAGICK_OPT_NO_SIGNAL_HANDER, NULL)` (preserves HotSpot signal handlers) and default `ThreadsResource=1`.
+- **DO** set limits through `ResourceLimiter`. OpenMP keeps the number of threads for each OS thread, so `MagickWand.handle()` applies `ThreadsResource` again before each native call.
 - **DO** create new wands by cloning a single empty template wand per type under lock rather than calling `New*Wand()` concurrently (avoids MT-unsafe `setlocale(3)`).
 - **DO** bind all wands to the session's `Arena.ofConfined()`, keep `GMSession.close()` owner-thread-safe, and use short-lived scratch arenas for temporary C strings and out-parameters.
 - **DO** preserve distinct ABI layout kinds for `C_LONG`, `C_ULONG`, `C_SIZE_T`, `C_SSIZE_T`, `INT64`, and `UINT64` (LLP64 safety) and guard unsigned arguments as non-negative.
@@ -97,10 +98,10 @@ Every change must satisfy all reactor gates:
 
 ### Benchmarking (`gmagick4j-benchmarks`)
 
+- **DO** keep the results and the gotchas in `docs/BENCHMARKS.md`. The README has only a summary.
 - **DO** keep optional third-party libraries (e.g., `vips-ffm`) in separate `Vips*Benchmark` classes so forked JMH VMs never cross-contaminate native libraries and GM-only runs never require `libvips`.
-- **DO** keep the two engines equal: the same JPEG fixtures, the same decoded size, output `Q=85` with optimized Huffman tables (`optimize-coding`) and no metadata, `Lanczos` / `Lanczos3`, one thread per operation (`OMP_NUM_THREADS=1`, `vips_concurrency_set(1)`), and no libvips operation cache. After a change, compare the output files.
+- **DO** keep the two engines equal: the same JPEG fixtures, the same decoded size, output `Q=85` with optimized Huffman tables (`optimize-coding`) and no metadata, `Lanczos` / `Lanczos3`, one thread per operation (`-Dbenchmark.threadsPerOperation=1`), and no libvips operation cache. After a change, compare the output files.
 - **DO** run the `vips-ffm` comparison in `gmagick4j-benchmarks/Dockerfile`. Homebrew links libvips to `mozjpeg` and GraphicsMagick to `jpeg-turbo`.
-- **DO** set `OMP_NUM_THREADS`. `ThreadsResource` applies only to the thread that sets it, because OpenMP keeps the number for each thread.
 - **DO** use `ProcessTreeProfiler` (Linux) for CPU time and memory. A JVM profiler does not see the `gm` processes of `GMClient`.
 - **DON'T** enable `maven-shade-plugin` unless required; `gmagick4j-benchmarks` uses `maven-dependency-plugin:build-classpath` (`target/runtime.classpath`) so offline builds work cleanly.
 - **DO** remember that JMH forked VMs communicate over loopback TCP sockets, so sandboxed environments without loopback access must allow networking when running JMH forks.
