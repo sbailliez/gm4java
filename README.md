@@ -34,7 +34,7 @@ Use `gmagick4j` or `gmagick4j-ffm` as the `artifactId` for the other modules. Th
 - **Java 25 & Modern Dependencies**: Targets Java 25 LTS (`maven.compiler.release=25`), replaces EOL Commons Pool 1.6 with Apache Commons Pool 2 (`2.13.1`), updates SLF4J (`2.0.20`), adds `Automatic-Module-Name: dev.sokwelabs.gmagick4j`, and migrates tests to JUnit Jupiter 6, Mockito 5 (removing PowerMock), and AssertJ.
 - **gm4java 1.x API under New Names**: Keeps the classes and methods of gm4java 1.x in `dev.sokwelabs.gmagick4j.engine.*`, `dev.sokwelabs.gmagick4j.engine.support.*`, and optional (`provided`) `dev.sokwelabs.gmagick4j.im4java.*` APIs, while adding `AutoCloseable` support, `Duration`-based pool settings, and `GMConnectionPoolConfig.builder()`.
 - **Zero-Dependency `GMCommand` Builder**: Fluent builder (`convert`, `identify`, `composite`, `mogrify`, `of`) with image-reading performance helpers (`sizeHint` for JPEG shrink-on-load, `inputFirstFrame` / `inputFrame` for multi-frame formats, `ping`, `stripProfiles`, `limitThreads`), format-prefixed I/O (`input(format, ...)`, `output(format, ...)`, `outputInfo()`), crop/trim/composite/GIF helpers, and per-command `timeout(Duration)` so `im4java` is no longer required.
-- **Protocol Hardening & Performance**: Per-process random `-pass`/`-fail` batch sentinels (preventing command output containing `OK`/`NG` from desynchronizing pooled connections), pre-flight validation of GraphicsMagick's 4096-byte UTF-8 batch buffer limit and command safety (unbalanced quotes, control characters, blank/comment lines, `set` built-ins), updated IO error detection for modern GraphicsMagick (`1.3.49+`), buffered process stdin writes, and chunked stdout reading with bounded buffering (`maxOutputChars`).
+- **Protocol Hardening & Performance**: Per-process random `-pass`/`-fail` batch sentinels (preventing command output containing `OK`/`NG` from desynchronizing pooled connections), pre-flight validation of GraphicsMagick's 4096-byte UTF-8 batch buffer limit and command safety (unbalanced quotes, control characters, blank/comment lines, `set` built-ins), IO error detection for the old and the new error formats of GraphicsMagick, buffered process stdin writes, and chunked stdout reading with bounded buffering (`maxOutputChars`).
 - **Reliability, Resource Limits & Operability**:
   - Enforced per-command timeouts (`commandTimeout` and per-command `timeout(Duration)` overrides) with typed `GMTimeoutException` / `GMOutputLimitExceededException` failures and deadlock-free process tree termination on virtual threads.
   - Process recycling by usage count (`evictAfterNumberOfUse`) and wall-clock age (`maxConnectionLifetime`), graceful `gm batch` `exit` teardown on healthy idle/recycled processes, plus `Cleaner`-based leak reclamation for unclosed `GMConnection` wrappers.
@@ -269,7 +269,7 @@ Extra environment variables configured on `GMConnectionPoolConfig` (or `SimpleGM
   - unbalanced double quotes in the raw command string
   - serialized lines exceeding GraphicsMagick's **4096-byte UTF-8** batch command-line buffer (including line terminator)
 - **Exception semantics**:
-  - `IOException` — GraphicsMagick IO errors, matching both legacy (`].`) and modern GraphicsMagick (`1.3.49+`) error formats such as `Unable to open file (`, `Unable to access `, `Unable to read `, and `Unable to write `.
+  - `IOException` — GraphicsMagick IO errors, matching the old (`].`) and the new error formats of GraphicsMagick, such as `Unable to open file (`, `Unable to access `, `Unable to read `, and `Unable to write `.
   - `GMException` — non-IO errors reported by GraphicsMagick via the fail sentinel.
   - `GMServiceException` — communication failures, unexpected EOF, or closed connections.
     - `GMTimeoutException` — thrown when a command exceeds its effective timeout (`getTimeout()`).
@@ -323,6 +323,7 @@ When upgrading from gm4java `1.x`:
 5. Prefer try-with-resources: both `GMService` and `GMConnection` extend `AutoCloseable`.
 6. Note that JMX is **disabled by default** (`jmxEnabled(true)` to opt in), and `WhenExhaustedAction.GROW` is deprecated.
 7. `org.im4java:im4java` is now `<scope>provided</scope>`—add it explicitly only if you use `dev.sokwelabs.gmagick4j.im4java.*`, or migrate to `GMCommand`.
+8. Catch `IOException` for a file that GraphicsMagick cannot open, read, or write. With GraphicsMagick 1.3.42 and 1.3.50, gm4java 1.1.1 throws `GMException` when it cannot open a file.
 
 ## In-Process FFM Bindings (`gmagick4j-ffm`)
 
